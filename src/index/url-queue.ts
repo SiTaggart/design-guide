@@ -108,11 +108,16 @@ export class UrlQueue {
 		]);
 	}
 
-	async sendBack(url: string, enqueuedAt: string, error: string): Promise<void> {
+	async sendBack(url: string, enqueuedAt: string, error: string): Promise<number> {
 		await this.db
-			.prepare("UPDATE queue SET enqueued_at = ?, error = ? WHERE url = ?")
+			.prepare("UPDATE queue SET enqueued_at = ?, error = ?, attempts = attempts + 1 WHERE url = ?")
 			.bind(enqueuedAt, error, url)
 			.run();
+		const row = await this.db
+			.prepare("SELECT attempts FROM queue WHERE url = ?")
+			.bind(url)
+			.first<{ attempts: number }>();
+		return row?.attempts ?? 0;
 	}
 
 	async depth(): Promise<number> {
