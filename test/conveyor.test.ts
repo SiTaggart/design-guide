@@ -710,6 +710,67 @@ describe("conveyor tick", () => {
 		expect(primer).toMatchObject({ failed: 1, pending: 0 });
 	});
 
+	it("drops a queue-only row after MAX_ATTEMPTS fetches of 403", async () => {
+		const db = memoryD1();
+		const pageQueue = new UrlQueue(db);
+		await pageQueue.enqueue([{ url: ABOUT, systemId: "primer", op: "fetch" }], clock());
+		const fail = async () => {
+			await consumeQueue({
+				queue: pageQueue,
+				pages: db,
+				now: NOW,
+				limit: 5,
+				clock: clock(Date.parse(NOW) + 1000),
+				knownHashes: new Map(),
+				knownUrls: new Set(),
+				fetchPage: async () => page(403, ""),
+				upload: async () => undefined,
+				deletePage: async () => undefined,
+			});
+		};
+		for (let attempt = 0; attempt < MAX_ATTEMPTS - 1; attempt += 1) {
+			await fail();
+		}
+		expect((await pageQueue.list()).map((row) => row.url)).toEqual([ABOUT]);
+		await fail();
+		expect(await pageQueue.list()).toEqual([]);
+		expect(await db.prepare("SELECT url FROM page_work WHERE url = ?").bind(ABOUT).first()).toBeNull();
+	});
+
+	it("clears seen sitemap rows when one sitemap succeeds and another caps out", async () => {
+		const db = memoryD1();
+		const pageQueue = new UrlQueue(db);
+		const done = "https://primer.style/sitemap.xml";
+		const stuck = "https://primer.style/sitemap_index.xml";
+		await pageQueue.enqueue(
+			[
+				{ url: done, systemId: "primer", op: "sitemap" },
+				{ url: stuck, systemId: "primer", op: "sitemap" },
+			],
+			clock(),
+		);
+		const drain = async () => {
+			await consumeQueue({
+				queue: pageQueue,
+				pages: db,
+				now: NOW,
+				limit: 5,
+				clock: clock(Date.parse(NOW) + 1000),
+				knownHashes: new Map(),
+				knownUrls: new Set(),
+				fetchText: async (url) => (url === stuck ? page(403, "") : page(200, "<urlset></urlset>")),
+				fetchPage: async () => page(200, "page"),
+				upload: async () => undefined,
+				deletePage: async () => undefined,
+			});
+		};
+		for (let attempt = 0; attempt < MAX_ATTEMPTS; attempt += 1) {
+			await drain();
+		}
+		expect(await db.prepare("SELECT url FROM queue WHERE op = 'seen'").all()).toEqual({ results: [] });
+		expect(await pageQueue.enqueue([{ url: done, systemId: "primer", op: "sitemap" }], clock())).toBe(1);
+	});
+
 	it("stays retryable when one refresh fails after the page had already used its attempts", async () => {
 		const db = memoryD1();
 		const url = "https://primer.style/product/components/progress-bar";

@@ -147,9 +147,7 @@ export async function consumeQueue(input: {
 				continue;
 			}
 			if (page.status !== 200) {
-				const message = `fetch failed ${page.status}`;
-				await input.queue.sendBack(row.url, stamp(input.clock), message);
-				await noteFailure(input.pages, row, message);
+				await recordFailure(input, row, `fetch failed ${page.status}`);
 				failed += 1;
 				continue;
 			}
@@ -182,9 +180,7 @@ export async function consumeQueue(input: {
 			systems.push(row.systemId);
 			indexed += 1;
 		} catch (error) {
-			const message = errorMessage(error);
-			await input.queue.sendBack(row.url, stamp(input.clock), message);
-			await noteFailure(input.pages, row, message);
+			await recordFailure(input, row, errorMessage(error));
 			failed += 1;
 		}
 	}
@@ -278,6 +274,27 @@ async function settleStaleRun(env: WorkerEnv, now: Date): Promise<void> {
 		state: "ok",
 		finishedAt: now.toISOString(),
 	});
+}
+
+async function recordFailure(
+	input: {
+		queue: UrlQueue;
+		pages?: D1Database;
+		clock: Clock;
+	},
+	row: QueueRow,
+	message: string,
+): Promise<void> {
+	const attempts = await input.queue.sendBack(row.url, stamp(input.clock), message);
+	await noteFailure(input.pages, row, message);
+	if (attempts < MAX_ATTEMPTS) {
+		return;
+	}
+	if (row.op === "sitemap") {
+		await input.queue.completeSitemap(row.url);
+		return;
+	}
+	await input.queue.remove(row.url);
 }
 
 async function noteFailure(db: D1Database | undefined, row: QueueRow, error: string): Promise<void> {

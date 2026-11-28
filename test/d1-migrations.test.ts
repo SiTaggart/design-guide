@@ -52,6 +52,7 @@ const MIGRATIONS = [
 	"0025_drop_finished_primer_exclusions.sql",
 	"0026_reset_done_attempts.sql",
 	"0027_drop_discover.sql",
+	"0028_queue_attempts.sql",
 ];
 
 function filesUnder(dir: string): string[] {
@@ -96,6 +97,7 @@ describe("page queue migrations", () => {
 			"enqueued_at",
 			"error",
 			"op",
+			"attempts",
 		]);
 		const tables = await db.prepare("SELECT name FROM sqlite_master WHERE type = 'table'").all<{ name: string }>();
 		const names = tables.results.map((row) => row.name);
