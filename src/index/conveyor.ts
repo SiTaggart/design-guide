@@ -287,9 +287,14 @@ async function recordFailure(
 ): Promise<void> {
 	const attempts = await input.queue.sendBack(row.url, stamp(input.clock), message);
 	await noteFailure(input.pages, row, message);
-	if (attempts >= MAX_ATTEMPTS) {
-		await input.queue.remove(row.url);
+	if (attempts < MAX_ATTEMPTS) {
+		return;
 	}
+	if (row.op === "sitemap") {
+		await input.queue.completeSitemap(row.url);
+		return;
+	}
+	await input.queue.remove(row.url);
 }
 
 async function noteFailure(db: D1Database | undefined, row: QueueRow, error: string): Promise<void> {
