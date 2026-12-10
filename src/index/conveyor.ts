@@ -142,7 +142,7 @@ export async function consumeQueue(input: {
 				await input.queue.commitCopy(row.systemId, row.url, "");
 				await input.deletePage(row.systemId, row.url);
 				await input.queue.remove(row.url);
-				await finishPage(input.pages, row, input.now, false);
+				await dropPageWork(input.pages, row);
 				deleted += 1;
 				continue;
 			}
