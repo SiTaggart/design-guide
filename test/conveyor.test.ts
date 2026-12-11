@@ -891,6 +891,11 @@ describe("conveyor tick", () => {
 		expect(phaseOf(html, "paste")).toBe("live");
 		expect(phaseOf(html, "primer")).toBe("mid-fill");
 		expect(html).toContain(">372<");
+
+		await conveyorTick(env, "*/5 * * * *", new Date(NOW), idleTickDeps());
+		const again = await readStatus(env);
+		expect(again.systems.find((entry) => entry.system === "paste")).toMatchObject({ hitLimit: false });
+		expect(phaseOf(await statusHtml(env), "paste")).toBe("live");
 	});
 
 	it("stores an incomplete result when the drain hits the runaway ceiling", async () => {
@@ -917,6 +922,12 @@ describe("conveyor tick", () => {
 		const status = await readStatus(env);
 		const paste = status.systems.find((entry) => entry.system === "paste");
 		expect(paste?.hitLimit === true || paste?.incomplete === true).toBe(true);
+		expect(phaseOf(await statusHtml(env), "paste")).toBe("incomplete");
+
+		await conveyorTick(env, "*/5 * * * *", new Date(NOW), idleTickDeps());
+		const again = await readStatus(env);
+		const kept = again.systems.find((entry) => entry.system === "paste");
+		expect(kept?.hitLimit === true || kept?.incomplete === true).toBe(true);
 		expect(phaseOf(await statusHtml(env), "paste")).toBe("incomplete");
 	});
 });
