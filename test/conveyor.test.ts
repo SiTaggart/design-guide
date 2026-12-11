@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
+import { CRAWL_RUNAWAY_PAGES } from "../src/config/instance.ts";
 import { seedById } from "../src/config/seed.ts";
-import { SYSTEM_IDS } from "../src/config/types.ts";
+import { SYSTEM_IDS, type SystemId } from "../src/config/types.ts";
 import { searchCitations } from "../src/index/ai-search.ts";
 import { contentHash } from "../src/index/content-hash.ts";
 import { MAX_ATTEMPTS } from "../src/index/page-queue.ts";
@@ -17,6 +18,7 @@ import {
 import type { ItemRecord } from "../src/index/items-rest.ts";
 import { urlsToSeed } from "../src/index/refresh-delta.ts";
 import { UrlQueue } from "../src/index/url-queue.ts";
+import type { SystemReindexResult } from "../src/index/reindex.ts";
 import { emptyStatus, readStatus, writeStatus } from "../src/index/status.ts";
 import { admittedUrl } from "../src/crawl/links.ts";
 import { memoryD1 } from "./helpers/d1.ts";
@@ -849,4 +851,179 @@ describe("conveyor tick", () => {
 		const primer = status.freshness.find((entry) => entry.system === "primer");
 		expect(primer).toMatchObject({ lastCrawled: NOW, lastIndexed: prior });
 	});
+
+	it("replaces a stale hitLimit result when that system's drain is idle", async () => {
+		const db = memoryD1();
+		const kv = memoryKV();
+		const { env } = envWithIndex([], true, {
+			INDEX: kv,
+			PAGE_QUEUE: db,
+			STATUS_TOKEN: "test-status-token",
+			CLOUDFLARE_ACCOUNT_ID: "acct",
+			CLOUDFLARE_API_TOKEN: "token",
+		});
+		await markDiscovered(db);
+		await insertDonePages(db, "paste", 372, (i) => `https://paste-dsys.com/p/${i}`);
+		await db
+			.prepare(
+				`INSERT INTO page_work (system_id, url, kind, status, enqueued_at, attempts)
+				 VALUES ('primer', 'https://primer.style/a', 'seed', 'pending', ?, 0),
+				        ('primer', 'https://primer.style/b', 'seed', 'pending', ?, 0)`,
+			)
+			.bind(NOW, NOW)
+			.run();
+		await writeStatus(env, {
+			...emptyStatus(false),
+			state: "ok",
+			finishedAt: "2026-10-07T20:00:00.000Z",
+			systems: [stalePaste(), staleResult("primer")],
+		});
+
+		await conveyorTick(env, "*/5 * * * *", new Date(NOW), idleTickDeps());
+
+		const status = await readStatus(env);
+		const paste = status.systems.find((entry) => entry.system === "paste");
+		const primer = status.systems.find((entry) => entry.system === "primer");
+		expect(paste).toMatchObject({ hitLimit: false, indexed: 0, keptPrevious: true, usable: 0 });
+		expect(paste?.incomplete).not.toBe(true);
+		expect(primer).toMatchObject({ hitLimit: true });
+		const html = await statusHtml(env);
+		expect(phaseOf(html, "paste")).toBe("live");
+		expect(phaseOf(html, "primer")).toBe("mid-fill");
+		expect(html).toContain(">372<");
+
+		await conveyorTick(env, "*/5 * * * *", new Date(NOW), idleTickDeps());
+		const again = await readStatus(env);
+		expect(again.systems.find((entry) => entry.system === "paste")).toMatchObject({ hitLimit: false });
+		expect(phaseOf(await statusHtml(env), "paste")).toBe("live");
+	});
+
+	it("clears incomplete and a legacy cap error when the drain is idle", async () => {
+		const db = memoryD1();
+		const kv = memoryKV();
+		const { env } = envWithIndex([], true, {
+			INDEX: kv,
+			PAGE_QUEUE: db,
+			STATUS_TOKEN: "test-status-token",
+			CLOUDFLARE_ACCOUNT_ID: "acct",
+			CLOUDFLARE_API_TOKEN: "token",
+		});
+		await markDiscovered(db);
+		await insertDonePages(db, "paste", 2, (i) => `https://paste-dsys.com/p/${i}`);
+		await writeStatus(env, {
+			...emptyStatus(false),
+			state: "ok",
+			finishedAt: "2026-10-07T20:00:00.000Z",
+			systems: [{ ...stalePaste(), incomplete: true, error: "crawl hit the 500 page limit" }],
+		});
+
+		await conveyorTick(env, "*/5 * * * *", new Date(NOW), idleTickDeps());
+
+		const paste = (await readStatus(env)).systems.find((entry) => entry.system === "paste");
+		expect(paste).toMatchObject({ hitLimit: false, indexed: 0, keptPrevious: true, usable: 0 });
+		expect(paste?.incomplete).toBeUndefined();
+		expect(paste?.error).toBeUndefined();
+		expect(phaseOf(await statusHtml(env), "paste")).toBe("live");
+	});
+
+	it("stores an incomplete result when the drain hits the runaway ceiling", async () => {
+		const db = memoryD1();
+		const kv = memoryKV();
+		const { env } = envWithIndex([], true, {
+			INDEX: kv,
+			PAGE_QUEUE: db,
+			STATUS_TOKEN: "test-status-token",
+			CLOUDFLARE_ACCOUNT_ID: "acct",
+			CLOUDFLARE_API_TOKEN: "token",
+		});
+		await markDiscovered(db);
+		await insertDonePages(db, "paste", CRAWL_RUNAWAY_PAGES, (i) => `https://paste-dsys.com/p/${i}`);
+		await writeStatus(env, {
+			...emptyStatus(false),
+			state: "ok",
+			finishedAt: "2026-10-07T20:00:00.000Z",
+			systems: [{ ...stalePaste(), hitLimit: false, keptPrevious: false, indexed: 372 }],
+		});
+
+		await conveyorTick(env, "*/5 * * * *", new Date(NOW), idleTickDeps());
+
+		const status = await readStatus(env);
+		const paste = status.systems.find((entry) => entry.system === "paste");
+		expect(paste).toMatchObject({ hitLimit: true, incomplete: true });
+		expect(phaseOf(await statusHtml(env), "paste")).toBe("incomplete");
+
+		await conveyorTick(env, "*/5 * * * *", new Date(NOW), idleTickDeps());
+		const again = await readStatus(env);
+		const kept = again.systems.find((entry) => entry.system === "paste");
+		expect(kept).toMatchObject({ hitLimit: true, incomplete: true });
+		expect(phaseOf(await statusHtml(env), "paste")).toBe("incomplete");
+	});
 });
+
+function stalePaste(): SystemReindexResult {
+	return staleResult("paste");
+}
+
+function staleResult(system: SystemId): SystemReindexResult {
+	return {
+		system,
+		startUrl: seedById(system).startUrl,
+		crawl: { total: 533, finished: 533, skipped: 0, disallowed: 0, errored: 0 },
+		indexed: 0,
+		hitLimit: true,
+		keptPrevious: true,
+		usable: 0,
+	};
+}
+
+async function markDiscovered(db: D1Database): Promise<void> {
+	for (const id of SYSTEM_IDS) {
+		await db.prepare("INSERT INTO system_mark (system_id, last_discovered) VALUES (?, ?)").bind(id, NOW).run();
+	}
+}
+
+async function insertDonePages(
+	db: D1Database,
+	system: SystemId,
+	count: number,
+	urlFor: (index: number) => string,
+): Promise<void> {
+	const chunk = 400;
+	for (let start = 0; start < count; start += chunk) {
+		const values: string[] = [];
+		const end = Math.min(count, start + chunk);
+		for (let i = start; i < end; i += 1) {
+			values.push(`('${system}','${urlFor(i)}','reindex','done','${NOW}',0,'${NOW}','${NOW}')`);
+		}
+		await db.exec(
+			`INSERT INTO page_work (system_id, url, kind, status, enqueued_at, attempts, last_crawled, last_indexed) VALUES ${values.join(",")}`,
+		);
+	}
+}
+
+function idleTickDeps() {
+	return {
+		limit: 1,
+		listItems: async (): Promise<ItemRecord[]> => [],
+		fetchText: async () => page(404, ""),
+		fetchPage: async () => page(200, "body"),
+		upload: async () => undefined,
+		deletePage: async () => undefined,
+	};
+}
+
+async function statusHtml(env: Parameters<typeof worker.fetch>[1]): Promise<string> {
+	const response = await worker.fetch(
+		new Request("https://example.test/status", {
+			headers: { authorization: "Bearer test-status-token" },
+		}),
+		env,
+	);
+	expect(response.status).toBe(200);
+	return response.text();
+}
+
+function phaseOf(html: string, system: string): string {
+	const match = html.match(new RegExp(`<tr data-system="${system}" data-phase="([^"]+)"`));
+	return match?.[1] ?? "";
+}

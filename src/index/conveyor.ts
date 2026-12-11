@@ -1,13 +1,14 @@
 import { INSTANCE_ID } from "../config/instance.ts";
 import { SEEDS, seedById } from "../config/seed.ts";
 import { isSystemId, type Seed, type SystemId } from "../config/types.ts";
-import { fetchPageMarkdown, type CrawlAuth } from "../crawl/browser-run.ts";
+import { fetchPageMarkdown, reachedRunawayCeiling, type CrawlAuth } from "../crawl/browser-run.ts";
 import { admittedUrl, canonicalLink, frontierLinks, pageKey } from "../crawl/links.ts";
+import { isCrawlCapError } from "./crawl-cap.ts";
 import { contentHash } from "./content-hash.ts";
 import { D1PageQueue, DRAIN_LIMIT, FILL_TICK_DEADLINE_MS, MAX_ATTEMPTS } from "./page-queue.ts";
 import { deleteItem, listItems, uploadItem, type ItemRecord, type ItemsAuth } from "./items-rest.ts";
 import { pageItemKey } from "./drain.ts";
-import { fitsItem } from "./reindex.ts";
+import { fitsItem, type SystemReindexResult } from "./reindex.ts";
 import { reindexAuth } from "./trigger.ts";
 import {
 	isSitemapFile,
@@ -264,6 +265,69 @@ async function copyPendingPageWork(db: D1Database): Promise<void> {
 		.run();
 }
 
+function settledDrainResult(
+	system: SystemId,
+	done: number,
+	existing: SystemReindexResult | undefined,
+): SystemReindexResult | undefined {
+	if (reachedRunawayCeiling(done)) {
+		if (existing?.hitLimit === true && existing.incomplete === true) {
+			return undefined;
+		}
+		return {
+			...(existing ?? {
+				system,
+				startUrl: seedById(system).startUrl,
+				crawl: { total: done, finished: done, skipped: 0, disallowed: 0, errored: 0 },
+				indexed: 0,
+				hitLimit: true,
+				keptPrevious: true,
+				usable: done,
+			}),
+			hitLimit: true,
+			incomplete: true,
+		};
+	}
+	if (!existing || (existing.hitLimit !== true && existing.incomplete !== true && !isCrawlCapError(existing.error))) {
+		return undefined;
+	}
+	const next: SystemReindexResult = { ...existing, hitLimit: false };
+	delete next.incomplete;
+	if (isCrawlCapError(next.error)) {
+		delete next.error;
+	}
+	return next;
+}
+
+async function replaceIdleDrainResults(env: WorkerEnv, db: D1Database): Promise<void> {
+	const freshness = await new D1PageQueue(db).freshness();
+	const current = await readStoredStatus(env);
+	const bySystem = new Map(current.systems.map((entry) => [entry.system, entry]));
+	let changed = false;
+	for (const row of freshness) {
+		if (row.pending + row.claimed > 0) {
+			continue;
+		}
+		const next = settledDrainResult(row.system, row.done, bySystem.get(row.system));
+		if (!next) {
+			continue;
+		}
+		bySystem.set(row.system, next);
+		changed = true;
+	}
+	if (!changed) {
+		return;
+	}
+	const seen = new Set(current.systems.map((entry) => entry.system));
+	const systems = current.systems.map((entry) => bySystem.get(entry.system) ?? entry);
+	for (const [system, result] of bySystem) {
+		if (!seen.has(system)) {
+			systems.push(result);
+		}
+	}
+	await writeStatus(env, { ...current, systems });
+}
+
 async function settleStaleRun(env: WorkerEnv, now: Date): Promise<void> {
 	const current = await readStoredStatus(env);
 	if (current.state !== "running") {
@@ -490,6 +554,7 @@ async function runConveyor(input: {
 		await clearPark(env, systemId);
 		await clearRetrievalHold(env, systemId);
 	}
+	await replaceIdleDrainResults(env, db);
 
 	const depth = await queue.depth();
 	const oldest = await queue.oldest();
