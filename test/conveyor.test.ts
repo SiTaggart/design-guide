@@ -28,6 +28,8 @@ const NOW = "2026-10-28T00:00:00.000Z";
 const PRIMER = "https://primer.style/";
 const ABOUT = "https://primer.style/about";
 const PASTE = "https://paste-dsys.com/";
+const FOUNDATIONS = "https://paste-dsys.com/foundations";
+const RETIRED = "https://paste-dsys.com/retired";
 
 function queue(): UrlQueue {
 	return new UrlQueue(memoryD1());
@@ -39,6 +41,43 @@ function clock(ms = Date.parse(NOW)): { ms: number } {
 
 function page(status: number, body: string): FetchedPage {
 	return { status, body };
+}
+
+async function insertDone(db: ReturnType<typeof memoryD1>, systemId: "paste" | "primer", url: string) {
+	await db
+		.prepare(
+			`INSERT INTO page_work (system_id, url, kind, status, enqueued_at, attempts, last_indexed)
+			 VALUES (?, ?, 'seed', 'done', ?, 0, ?)`,
+		)
+		.bind(systemId, url, NOW, NOW)
+		.run();
+	await db
+		.prepare("INSERT INTO page_copy (url, system_id, content_hash) VALUES (?, ?, ?)")
+		.bind(url, systemId, "hash-live")
+		.run();
+}
+
+async function crawlFetched(
+	db: ReturnType<typeof memoryD1>,
+	pageQueue: UrlQueue,
+	fetchPage: (url: string) => Promise<FetchedPage>,
+) {
+	const removed: string[] = [];
+	const report = await consumeQueue({
+		queue: pageQueue,
+		pages: db,
+		now: NOW,
+		limit: 5,
+		clock: clock(Date.parse(NOW) + 1000),
+		knownHashes: new Map(),
+		knownUrls: new Set(),
+		fetchPage,
+		upload: async () => undefined,
+		deletePage: async (_systemId, url) => {
+			removed.push(url);
+		},
+	});
+	return { removed, report };
 }
 
 describe("seed and weekly refresh share one append", () => {
@@ -354,6 +393,97 @@ describe("queue consumer", () => {
 			{ url, op: "delete", error: "item delete failed item-1: overloaded" },
 		]);
 		expect(Date.parse(left[0]?.enqueuedAt ?? NOW)).toBeGreaterThan(Date.parse(NOW));
+	});
+
+	it("drops page_work when a fetch returns 404 or 410", async () => {
+		const db = memoryD1();
+		const pageQueue = new UrlQueue(db);
+		for (const url of [FOUNDATIONS, RETIRED]) {
+			await insertDone(db, "paste", url);
+		}
+		await pageQueue.enqueue(
+			[
+				{ url: FOUNDATIONS, systemId: "paste", op: "fetch" },
+				{ url: RETIRED, systemId: "paste", op: "fetch" },
+			],
+			clock(),
+		);
+		const { removed, report } = await crawlFetched(db, pageQueue, async (url) =>
+			page(url === RETIRED ? 410 : 404, ""),
+		);
+		expect(removed).toEqual([FOUNDATIONS, RETIRED]);
+		expect(report).toMatchObject({ deleted: 2, failed: 0, indexed: 0 });
+		expect(await pageQueue.depth()).toBe(0);
+		expect(await db.prepare("SELECT status, COUNT(*) AS n FROM page_work GROUP BY status").all()).toEqual({
+			results: [],
+		});
+		for (const url of [FOUNDATIONS, RETIRED]) {
+			expect(await db.prepare("SELECT url FROM page_work WHERE url = ?").bind(url).first()).toBeNull();
+			expect(
+				await db.prepare("SELECT content_hash FROM page_copy WHERE url = ?").bind(url).first<{ content_hash: string }>(),
+			).toEqual({ content_hash: "" });
+		}
+	});
+
+	it("keeps page_work when a fetch times out or returns 500", async () => {
+		const slow = "https://primer.style/slow";
+		const db = memoryD1();
+		const pageQueue = new UrlQueue(db);
+		await insertDone(db, "primer", ABOUT);
+		await insertDone(db, "primer", slow);
+		await pageQueue.enqueue(
+			[
+				{ url: ABOUT, systemId: "primer", op: "fetch" },
+				{ url: slow, systemId: "primer", op: "fetch" },
+			],
+			clock(),
+		);
+		const { removed, report } = await crawlFetched(db, pageQueue, async (url) => {
+			if (url === slow) {
+				throw new Error("fetch timed out");
+			}
+			return page(500, "");
+		});
+		expect(removed).toEqual([]);
+		expect(report).toMatchObject({ deleted: 0, failed: 2, indexed: 0 });
+		expect(await db.prepare("SELECT status, COUNT(*) AS n FROM page_work GROUP BY status").all()).toEqual({
+			results: [{ status: "pending", n: 2 }],
+		});
+		expect(
+			await db
+				.prepare("SELECT status, attempts, error FROM page_work WHERE url = ?")
+				.bind(ABOUT)
+				.first<{ status: string; attempts: number; error: string }>(),
+		).toEqual({ status: "pending", attempts: 1, error: "fetch failed 500" });
+		expect(
+			await db
+				.prepare("SELECT status, attempts, error FROM page_work WHERE url = ?")
+				.bind(slow)
+				.first<{ status: string; attempts: number; error: string }>(),
+		).toEqual({ status: "pending", attempts: 1, error: "fetch timed out" });
+		expect(await pageQueue.depth()).toBe(2);
+	});
+
+	it("finishes a 200 page as done", async () => {
+		const db = memoryD1();
+		await db
+			.prepare(
+				"INSERT INTO page_work (system_id, url, kind, status, enqueued_at, attempts) VALUES ('primer', ?, 'seed', 'pending', ?, 0)",
+			)
+			.bind(ABOUT, NOW)
+			.run();
+		const pageQueue = new UrlQueue(db);
+		await pageQueue.enqueue([{ url: ABOUT, systemId: "primer", op: "fetch" }], clock());
+		const { removed, report } = await crawlFetched(db, pageQueue, async () => page(200, "Progress bar"));
+		expect(removed).toEqual([]);
+		expect(report).toMatchObject({ indexed: 1, deleted: 0, failed: 0 });
+		expect(
+			await db
+				.prepare("SELECT status, attempts, error FROM page_work WHERE url = ?")
+				.bind(ABOUT)
+				.first<{ status: string; attempts: number; error: string | null }>(),
+		).toEqual({ status: "done", attempts: 0, error: null });
+		expect(await pageQueue.depth()).toBe(0);
 	});
 
 	it("appends a newly found link that is not already known", async () => {
