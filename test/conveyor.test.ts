@@ -863,7 +863,7 @@ describe("conveyor tick", () => {
 			CLOUDFLARE_API_TOKEN: "token",
 		});
 		await markDiscovered(db);
-		await insertDone(db, "paste", 372, (i) => `https://paste-dsys.com/p/${i}`);
+		await insertDonePages(db, "paste", 372, (i) => `https://paste-dsys.com/p/${i}`);
 		await db
 			.prepare(
 				`INSERT INTO page_work (system_id, url, kind, status, enqueued_at, attempts)
@@ -898,6 +898,34 @@ describe("conveyor tick", () => {
 		expect(phaseOf(await statusHtml(env), "paste")).toBe("live");
 	});
 
+	it("clears incomplete and a legacy cap error when the drain is idle", async () => {
+		const db = memoryD1();
+		const kv = memoryKV();
+		const { env } = envWithIndex([], true, {
+			INDEX: kv,
+			PAGE_QUEUE: db,
+			STATUS_TOKEN: "test-status-token",
+			CLOUDFLARE_ACCOUNT_ID: "acct",
+			CLOUDFLARE_API_TOKEN: "token",
+		});
+		await markDiscovered(db);
+		await insertDonePages(db, "paste", 2, (i) => `https://paste-dsys.com/p/${i}`);
+		await writeStatus(env, {
+			...emptyStatus(false),
+			state: "ok",
+			finishedAt: "2026-10-07T20:00:00.000Z",
+			systems: [{ ...stalePaste(), incomplete: true, error: "crawl hit the 500 page limit" }],
+		});
+
+		await conveyorTick(env, "*/5 * * * *", new Date(NOW), idleTickDeps());
+
+		const paste = (await readStatus(env)).systems.find((entry) => entry.system === "paste");
+		expect(paste).toMatchObject({ hitLimit: false, indexed: 0, keptPrevious: true, usable: 0 });
+		expect(paste?.incomplete).toBeUndefined();
+		expect(paste?.error).toBeUndefined();
+		expect(phaseOf(await statusHtml(env), "paste")).toBe("live");
+	});
+
 	it("stores an incomplete result when the drain hits the runaway ceiling", async () => {
 		const db = memoryD1();
 		const kv = memoryKV();
@@ -909,7 +937,7 @@ describe("conveyor tick", () => {
 			CLOUDFLARE_API_TOKEN: "token",
 		});
 		await markDiscovered(db);
-		await insertDone(db, "paste", CRAWL_RUNAWAY_PAGES, (i) => `https://paste-dsys.com/p/${i}`);
+		await insertDonePages(db, "paste", CRAWL_RUNAWAY_PAGES, (i) => `https://paste-dsys.com/p/${i}`);
 		await writeStatus(env, {
 			...emptyStatus(false),
 			state: "ok",
@@ -921,13 +949,13 @@ describe("conveyor tick", () => {
 
 		const status = await readStatus(env);
 		const paste = status.systems.find((entry) => entry.system === "paste");
-		expect(paste?.hitLimit === true || paste?.incomplete === true).toBe(true);
+		expect(paste).toMatchObject({ hitLimit: true, incomplete: true });
 		expect(phaseOf(await statusHtml(env), "paste")).toBe("incomplete");
 
 		await conveyorTick(env, "*/5 * * * *", new Date(NOW), idleTickDeps());
 		const again = await readStatus(env);
 		const kept = again.systems.find((entry) => entry.system === "paste");
-		expect(kept?.hitLimit === true || kept?.incomplete === true).toBe(true);
+		expect(kept).toMatchObject({ hitLimit: true, incomplete: true });
 		expect(phaseOf(await statusHtml(env), "paste")).toBe("incomplete");
 	});
 });
@@ -954,7 +982,7 @@ async function markDiscovered(db: D1Database): Promise<void> {
 	}
 }
 
-async function insertDone(
+async function insertDonePages(
 	db: D1Database,
 	system: SystemId,
 	count: number,
