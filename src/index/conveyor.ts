@@ -95,6 +95,7 @@ export async function seedSystem(input: {
 export async function applyRefresh(input: {
   clock: Clock;
   known: ReadonlyArray<string>;
+  pages: D1Database;
   queue: UrlQueue;
   seed: Seed;
   systemId: SystemId;
@@ -102,7 +103,15 @@ export async function applyRefresh(input: {
   const rows = discoveryRows(input.seed).filter((row) => row.op === "sitemap");
   const seen = new Set(rows.map((row) => row.url));
 
-  for (const url of input.known) {
+  const worked = await input.pages
+    .prepare(
+      `SELECT url FROM page_work
+			 WHERE system_id = ? AND status = 'done'`,
+    )
+    .bind(input.systemId)
+    .all<{ url: string }>();
+
+  for (const url of [...input.known, ...worked.results.map((row) => row.url)]) {
     const admitted = admittedUrl(url, input.seed);
 
     if (!admitted || seen.has(admitted)) {
@@ -737,6 +746,7 @@ async function refreshDue(input: {
     appended += await applyRefresh({
       clock: input.clock,
       known: collected,
+      pages: input.db,
       queue: input.queue,
       seed,
       systemId: seed.id,

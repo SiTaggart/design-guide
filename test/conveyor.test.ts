@@ -117,11 +117,13 @@ describe("seed and weekly refresh share one append", () => {
   });
 
   it("enqueues sitemap rows and every known page, and does not delete a page the sitemap omitted", async () => {
-    const pageQueue = queue();
+    const db = memoryD1();
+    const pageQueue = new UrlQueue(db);
 
     const appended = await applyRefresh({
       clock: clock(),
       known: [PRIMER, ABOUT],
+      pages: db,
       queue: pageQueue,
       seed: seedById("primer"),
       systemId: "primer",
