@@ -90,11 +90,13 @@ describe("canonical inserts", () => {
   });
 
   it("does not re-admit a slash twin or an excluded primer path on refresh", async () => {
-    const pageQueue = new UrlQueue(memoryD1());
+    const db = memoryD1();
+    const pageQueue = new UrlQueue(db);
     await pageQueue.enqueue([{ op: "fetch", systemId: "primer", url: BUTTON }], clock());
     await applyRefresh({
       clock: clock(),
       known: [BUTTON_SLASH, LOOKBOOK, LOOKBOOK_LIST, OCTICON, DOCS],
+      pages: db,
       queue: pageQueue,
       seed: seedById("primer"),
       systemId: "primer",

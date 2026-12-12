@@ -4,7 +4,7 @@ import { seedById } from "../src/config/seed.ts";
 import { SYSTEM_IDS, type SystemId } from "../src/config/types.ts";
 import { searchCitations } from "../src/index/ai-search.ts";
 import { contentHash } from "../src/index/content-hash.ts";
-import { MAX_ATTEMPTS } from "../src/index/page-queue.ts";
+import { D1PageQueue, MAX_ATTEMPTS } from "../src/index/page-queue.ts";
 import worker from "../src/worker.ts";
 import type { SearchChunk } from "../src/config/types.ts";
 import {
@@ -117,11 +117,13 @@ describe("seed and weekly refresh share one append", () => {
   });
 
   it("enqueues sitemap rows and every known page, and does not delete a page the sitemap omitted", async () => {
-    const pageQueue = queue();
+    const db = memoryD1();
+    const pageQueue = new UrlQueue(db);
 
     const appended = await applyRefresh({
       clock: clock(),
       known: [PRIMER, ABOUT],
+      pages: db,
       queue: pageQueue,
       seed: seedById("primer"),
       systemId: "primer",
@@ -694,6 +696,121 @@ describe("conveyor tick", () => {
     expect(report?.failed).toBe(0);
     expect(report?.depth).toBe(SYSTEM_IDS.length * 4 - 3);
     expect((await new UrlQueue(db).list()).some((row) => row.op === "sitemap")).toBe(true);
+  });
+
+  it("refetches a done page with no index copy and drops it when the refresh gets 404", async () => {
+    const db = memoryD1();
+    const kv = memoryKV();
+
+    const { env } = envWithIndex([], true, {
+      CLOUDFLARE_ACCOUNT_ID: "acct",
+      CLOUDFLARE_API_TOKEN: "token",
+      INDEX: kv,
+      PAGE_QUEUE: db,
+    });
+
+    await markDiscovered(db);
+    const dueAt = new Date(Date.parse(NOW) - REFRESH_MS - 1000).toISOString();
+    await db
+      .prepare("UPDATE system_mark SET last_discovered = ? WHERE system_id = ?")
+      .bind(dueAt, "paste")
+      .run();
+    await db
+      .prepare(
+        `INSERT INTO page_work (system_id, url, kind, status, enqueued_at, attempts, last_indexed)
+         VALUES ('paste', ?, 'seed', 'done', ?, 0, ?)`,
+      )
+      .bind(RETIRED, NOW, NOW)
+      .run();
+
+    const done = async () =>
+      (await new D1PageQueue(db).freshness()).find((row) => row.system === "paste")?.done ?? 0;
+
+    expect(await done()).toBe(1);
+
+    const fetched: Array<string> = [];
+
+    await conveyorTick(env, new Date(NOW), {
+      deletePage: async () => undefined,
+      fetchPage: async (url) => {
+        fetched.push(url);
+
+        return page(404, "");
+      },
+      fetchText: async () => page(404, ""),
+      limit: 20,
+      listItems: async () => [],
+      upload: async () => undefined,
+    });
+
+    expect(fetched).toEqual([RETIRED]);
+    expect(
+      await db.prepare("SELECT url FROM page_work WHERE url = ?").bind(RETIRED).first(),
+    ).toBeNull();
+    expect(await done()).toBe(0);
+  });
+
+  it("enqueues and fetches a page that is in page_work and the index once", async () => {
+    const db = memoryD1();
+    const kv = memoryKV();
+
+    const { env } = envWithIndex([], true, {
+      CLOUDFLARE_ACCOUNT_ID: "acct",
+      CLOUDFLARE_API_TOKEN: "token",
+      INDEX: kv,
+      PAGE_QUEUE: db,
+    });
+
+    await markDiscovered(db);
+    const dueAt = new Date(Date.parse(NOW) - REFRESH_MS - 1000).toISOString();
+    await db
+      .prepare("UPDATE system_mark SET last_discovered = ? WHERE system_id = ?")
+      .bind(dueAt, "paste")
+      .run();
+    await db
+      .prepare(
+        `INSERT INTO page_work (system_id, url, kind, status, enqueued_at, attempts, last_indexed)
+         VALUES ('paste', ?, 'seed', 'done', ?, 0, ?)`,
+      )
+      .bind(FOUNDATIONS, NOW, NOW)
+      .run();
+
+    const body = "foundations";
+    const hash = contentHash(body);
+    const fetched: Array<string> = [];
+
+    const deps = {
+      deletePage: async () => undefined,
+      fetchPage: async (url: string) => {
+        fetched.push(url);
+
+        return page(200, body);
+      },
+      fetchText: async (url: string) =>
+        url === "https://paste-dsys.com/sitemap.xml"
+          ? page(200, `<urlset><url><loc>${FOUNDATIONS}</loc></url></urlset>`)
+          : page(404, ""),
+      listItems: async (): Promise<Array<ItemRecord>> => [
+        {
+          id: "item-foundations",
+          key: "paste/foundations.md",
+          metadata: { content_hash: hash, source_url: FOUNDATIONS, system: "paste" },
+        },
+      ],
+      upload: async () => {
+        throw new Error("unchanged page must not be uploaded");
+      },
+    };
+
+    const enqueued = await conveyorTick(env, new Date(NOW), { ...deps, limit: 0 });
+    const rows = (await new UrlQueue(db).list()).filter((row) => row.url === FOUNDATIONS);
+
+    expect(rows.map((row) => row.op)).toEqual(["fetch"]);
+    expect(enqueued?.appended).toBe(4);
+    expect(fetched).toEqual([]);
+
+    await conveyorTick(env, new Date(Date.parse(NOW) + 60_000), { ...deps, limit: 20 });
+    expect(fetched).toEqual([FOUNDATIONS]);
   });
 
   it("enqueues every known page on a weekly refresh, and an unchanged page uploads nothing", async () => {
