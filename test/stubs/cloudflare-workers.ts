@@ -1,22 +1,34 @@
-export class WorkflowEntrypoint<TEnv = unknown, TParams = unknown> {
-	protected ctx: unknown;
-	protected env: TEnv;
-	constructor(ctx: unknown, env: TEnv) {
-		this.ctx = ctx;
-		this.env = env;
-		void (null as unknown as TParams);
-	}
+export type WorkflowContext = {
+  instanceId: string;
+};
+
+export type WorkflowStepConfig = {
+  retries?: {
+    delay?: string;
+    limit?: number;
+  };
+};
+
+export class WorkflowEntrypoint<TEnv = object, TParams = object> {
+  protected ctx: WorkflowContext;
+  protected env: TEnv;
+  protected payload?: TParams;
+
+  constructor(ctx: WorkflowContext, env: TEnv) {
+    this.ctx = ctx;
+    this.env = env;
+  }
 }
 
 export type WorkflowEvent<T> = {
-	payload: T;
-	timestamp: Date;
-	instanceId: string;
-	workflowName: string;
+  instanceId: string;
+  payload: T;
+  timestamp: Date;
+  workflowName: string;
 };
 
 export type WorkflowStep = {
-	do<T>(name: string, callback: () => Promise<T>): Promise<T>;
-	do<T>(name: string, config: unknown, callback: () => Promise<T>): Promise<T>;
-	sleep(name: string, duration: string | number): Promise<void>;
+  do<T>(name: string, callback: () => Promise<T>): Promise<T>;
+  do<T>(name: string, config: WorkflowStepConfig, callback: () => Promise<T>): Promise<T>;
+  sleep(name: string, duration: string | number): Promise<void>;
 };

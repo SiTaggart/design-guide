@@ -1,81 +1,107 @@
 import { seedById } from "../config/seed.ts";
 import { SYSTEM_IDS, type SystemId } from "../config/types.ts";
 import type { WorkerEnv } from "../index/ai-search.ts";
-import { capHitPageCount, incompleteNote, isCrawlCapError, seedFailure } from "../index/crawl-cap.ts";
+import {
+  capHitPageCount,
+  incompleteNote,
+  isCrawlCapError,
+  seedFailure,
+} from "../index/crawl-cap.ts";
 import type { QueueDepths } from "../index/page-queue.ts";
 import type { ParkRecord } from "../index/parks.ts";
 import type { IndexStatusDocument } from "../index/status.ts";
 import { readIndexOverlay } from "./index-status.ts";
 
 export type SystemPhase = "empty" | "mid-fill" | "parked" | "stuck" | "incomplete" | "live";
+
 export type QueueMotion = "stuck" | "filling" | "idle";
 
+const PHASES: ReadonlyArray<SystemPhase> = [
+  "empty",
+  "mid-fill",
+  "parked",
+  "stuck",
+  "incomplete",
+  "live",
+];
+
 const PHASE_LABEL: Record<SystemPhase, string> = {
-	empty: "Empty",
-	"mid-fill": "Filling",
-	parked: "Parked",
-	stuck: "Stuck",
-	incomplete: "Incomplete",
-	live: "Live",
+  empty: "Empty",
+  incomplete: "Incomplete",
+  live: "Live",
+  "mid-fill": "Filling",
+  parked: "Parked",
+  stuck: "Stuck",
 };
 
-export function queueMotion(queue: Pick<QueueDepths, "pending" | "claimed" | "failed">): QueueMotion {
-	if (queue.failed > 0 && queue.pending + queue.claimed === 0) {
-		return "stuck";
-	}
-	if (queue.pending + queue.claimed > 0) {
-		return "filling";
-	}
-	return "idle";
+export function queueMotion(
+  queue: Pick<QueueDepths, "pending" | "claimed" | "failed">,
+): QueueMotion {
+  if (queue.failed > 0 && queue.pending + queue.claimed === 0) {
+    return "stuck";
+  }
+
+  if (queue.pending + queue.claimed > 0) {
+    return "filling";
+  }
+
+  return "idle";
 }
 
 export function systemPhase(input: {
-	parked: boolean;
-	pending: number;
-	claimed: number;
-	failed: number;
-	done: number;
-	lastCrawled: string | null;
-	lastIndexed: string | null;
-	lastDiscovered: string | null;
-	error?: string;
-	incomplete?: boolean;
+  claimed: number;
+  done: number;
+  error?: string;
+  failed: number;
+  incomplete?: boolean;
+  lastCrawled: string | null;
+  lastDiscovered: string | null;
+  lastIndexed: string | null;
+  parked: boolean;
+  pending: number;
 }): SystemPhase {
-	if (input.parked) {
-		return "parked";
-	}
-	if (input.pending + input.claimed > 0) {
-		return "mid-fill";
-	}
-	if (input.failed > 0 || input.error) {
-		return "stuck";
-	}
-	if (input.incomplete) {
-		return "incomplete";
-	}
-	if (input.done > 0 || input.lastIndexed || input.lastCrawled || input.lastDiscovered) {
-		return "live";
-	}
-	return "empty";
+  if (input.parked) {
+    return "parked";
+  }
+
+  if (input.pending + input.claimed > 0) {
+    return "mid-fill";
+  }
+
+  if (input.failed > 0 || input.error) {
+    return "stuck";
+  }
+
+  if (input.incomplete) {
+    return "incomplete";
+  }
+
+  if (input.done > 0 || input.lastIndexed || input.lastCrawled || input.lastDiscovered) {
+    return "live";
+  }
+
+  return "empty";
 }
 
 export async function handleStatusPage(env: WorkerEnv): Promise<Response> {
-	const document = await readIndexOverlay(env);
-	return new Response(renderStatusPage(document), {
-		status: 200,
-		headers: {
-			"content-type": "text/html; charset=utf-8",
-			"cache-control": "no-store",
-		},
-	});
+  const document = await readIndexOverlay(env);
+
+  return new Response(renderStatusPage(document), {
+    headers: {
+      "cache-control": "no-store",
+      "content-type": "text/html; charset=utf-8",
+    },
+    status: 200,
+  });
 }
 
 export function renderStatusPage(document: IndexStatusDocument): string {
-	const motion = queueMotion(document.queue);
-	const rows = systemRows(document);
-	const tally = tallyPhases(rows.map((row) => row.phase));
-	const state = document.state ?? "—";
-	return `<!doctype html>
+  const motion = queueMotion(document.queue);
+  const rows = systemRows(document);
+  const tally = tallyPhases(rows.map((row) => row.phase));
+  const state = document.state ?? "—";
+
+  return `<!doctype html>
 <html lang="en">
 <head>
 <meta charset="utf-8">
@@ -184,26 +210,31 @@ export function renderStatusPage(document: IndexStatusDocument): string {
 }
 
 function banner(document: IndexStatusDocument, motion: QueueMotion): string {
-	if (motion === "stuck") {
-		return `<p class="banner stuck">Queue stuck. Failed pages remain and nothing is pending or claimed.</p>`;
-	}
-	if (motion === "filling") {
-		return `<p class="banner filling">Filling. ${document.queue.pending} pending, ${document.queue.claimed} claimed.</p>`;
-	}
-	return "";
+  if (motion === "stuck") {
+    return `<p class="banner stuck">Queue stuck. Failed pages remain and nothing is pending or claimed.</p>`;
+  }
+
+  if (motion === "filling") {
+    return `<p class="banner filling">Filling. ${document.queue.pending} pending, ${document.queue.claimed} claimed.</p>`;
+  }
+
+  return "";
 }
 
 function card(field: string, value: string, className = ""): string {
-	const cls = className ? ` class="${className}"` : "";
-	return `<div class="card"><span>${escapeHtml(field)}</span><strong${cls} data-field="${field}">${escapeHtml(value)}</strong></div>`;
+  const cls = className ? ` class="${className}"` : "";
+
+  return `<div class="card"><span>${escapeHtml(field)}</span><strong${cls} data-field="${field}">${escapeHtml(value)}</strong></div>`;
 }
 
 function discoverBlock(document: IndexStatusDocument): string {
-	const discover = document.discover;
-	if (!discover) {
-		return `<p data-field="discover">No active discover</p>`;
-	}
-	return `<p>system <span data-field="discover.systemId">${escapeHtml(discover.systemId)}</span></p>
+  const discover = document.discover;
+
+  if (!discover) {
+    return `<p data-field="discover">No active discover</p>`;
+  }
+
+  return `<p>system <span data-field="discover.systemId">${escapeHtml(discover.systemId)}</span></p>
       <p>job <span data-field="discover.jobId">${escapeHtml(discover.jobId)}</span></p>
       <p>kind <span data-field="discover.kind">${escapeHtml(discover.kind)}</span></p>
       <p>trigger <span data-field="discover.trigger">${escapeHtml(discover.trigger)}</span></p>
@@ -211,110 +242,119 @@ function discoverBlock(document: IndexStatusDocument): string {
 }
 
 type Row = {
-	system: SystemId;
-	label: string;
-	phase: SystemPhase;
-	pending: number;
-	claimed: number;
-	failed: number;
-	done: number;
-	lastCrawled: string | null;
-	lastIndexed: string | null;
-	lastDiscovered: string | null;
-	notes: string;
+  claimed: number;
+  done: number;
+  failed: number;
+  label: string;
+  lastCrawled: string | null;
+  lastDiscovered: string | null;
+  lastIndexed: string | null;
+  notes: string;
+  pending: number;
+  phase: SystemPhase;
+  system: SystemId;
 };
 
-function systemRows(document: IndexStatusDocument): Row[] {
-	const freshness = new Map(document.freshness.map((row) => [row.system, row]));
-	const results = new Map(document.systems.map((entry) => [entry.system, entry]));
-	return SYSTEM_IDS.map((system) => {
-		const row = freshness.get(system);
-		const park = document.parks[system];
-		const result = results.get(system);
-		const rawError = result?.error;
-		const error = seedFailure(rawError);
-		const incomplete = result?.incomplete === true || result?.hitLimit === true || isCrawlCapError(rawError);
-		const pending = Number(row?.pending ?? 0);
-		const claimed = Number(row?.claimed ?? 0);
-		const failed = Number(row?.failed ?? 0);
-		const done = Number(row?.done ?? 0);
-		const lastCrawled = row?.lastCrawled ?? null;
-		const lastIndexed = row?.lastIndexed ?? null;
-		const lastDiscovered = row?.lastDiscovered ?? null;
-		return {
-			system,
-			label: seedById(system).source,
-			phase: systemPhase({
-				parked: park !== undefined,
-				pending,
-				claimed,
-				failed,
-				done,
-				lastCrawled,
-				lastIndexed,
-				lastDiscovered,
-				error,
-				incomplete,
-			}),
-			pending,
-			claimed,
-			failed,
-			done,
-			lastCrawled,
-			lastIndexed,
-			lastDiscovered,
-			notes: notes(
-				park,
-				error,
-				incomplete
-					? incompleteNote(
-							capHitPageCount({
-								pending,
-								claimed,
-								failed,
-								done,
-								crawlFinished: result?.crawl.finished,
-							}),
-						)
-					: undefined,
-			),
-		};
-	});
+function systemRows(document: IndexStatusDocument): Array<Row> {
+  const freshness = new Map(document.freshness.map((row) => [row.system, row]));
+  const results = new Map(document.systems.map((entry) => [entry.system, entry]));
+
+  return SYSTEM_IDS.map((system) => {
+    const row = freshness.get(system);
+    const park = document.parks[system];
+    const result = results.get(system);
+    const rawError = result?.error;
+    const error = seedFailure(rawError);
+
+    const incomplete =
+      result?.incomplete === true || result?.hitLimit === true || isCrawlCapError(rawError);
+
+    const pending = Number(row?.pending ?? 0);
+    const claimed = Number(row?.claimed ?? 0);
+    const failed = Number(row?.failed ?? 0);
+    const done = Number(row?.done ?? 0);
+    const lastCrawled = row?.lastCrawled ?? null;
+    const lastIndexed = row?.lastIndexed ?? null;
+    const lastDiscovered = row?.lastDiscovered ?? null;
+
+    return {
+      claimed,
+      done,
+      failed,
+      label: seedById(system).source,
+      lastCrawled,
+      lastDiscovered,
+      lastIndexed,
+      notes: notes(
+        park,
+        error,
+        incomplete
+          ? incompleteNote(
+              capHitPageCount({
+                claimed,
+                crawlFinished: result?.crawl.finished,
+                done,
+                failed,
+                pending,
+              }),
+            )
+          : undefined,
+      ),
+      pending,
+      phase: systemPhase({
+        claimed,
+        done,
+        error,
+        failed,
+        incomplete,
+        lastCrawled,
+        lastDiscovered,
+        lastIndexed,
+        parked: park !== undefined,
+        pending,
+      }),
+      system,
+    };
+  });
 }
 
 function notes(park: ParkRecord | undefined, error: string | undefined, capNote?: string): string {
-	const parts: string[] = [];
-	if (park) {
-		parts.push(`park ${park.reason} usable ${park.usable} at ${park.at}`);
-	}
-	if (capNote) {
-		parts.push(capNote);
-	}
-	if (error) {
-		parts.push(error);
-	}
-	return parts.join(" · ");
+  const parts: Array<string> = [];
+
+  if (park) {
+    parts.push(`park ${park.reason} usable ${park.usable} at ${park.at}`);
+  }
+
+  if (capNote) {
+    parts.push(capNote);
+  }
+
+  if (error) {
+    parts.push(error);
+  }
+
+  return parts.join(" · ");
 }
 
-function tallyPhases(phases: readonly SystemPhase[]): string {
-	const counts: Record<SystemPhase, number> = {
-		empty: 0,
-		"mid-fill": 0,
-		parked: 0,
-		stuck: 0,
-		incomplete: 0,
-		live: 0,
-	};
-	for (const phase of phases) {
-		counts[phase] += 1;
-	}
-	return (Object.keys(counts) as SystemPhase[])
-		.map((phase) => `${PHASE_LABEL[phase]} ${counts[phase]}`)
-		.join(" · ");
+function tallyPhases(phases: ReadonlyArray<SystemPhase>): string {
+  const counts: Record<SystemPhase, number> = {
+    empty: 0,
+    incomplete: 0,
+    live: 0,
+    "mid-fill": 0,
+    parked: 0,
+    stuck: 0,
+  };
+
+  for (const phase of phases) {
+    counts[phase] += 1;
+  }
+
+  return PHASES.map((phase) => `${PHASE_LABEL[phase]} ${counts[phase]}`).join(" · ");
 }
 
 function renderRow(row: Row): string {
-	return `<tr data-system="${row.system}" data-phase="${row.phase}">
+  return `<tr data-system="${row.system}" data-phase="${row.phase}">
         <td>${escapeHtml(row.system)} <span class="muted">${escapeHtml(row.label)}</span></td>
         <td><span class="phase ${row.phase}">${PHASE_LABEL[row.phase]}</span></td>
         <td data-field="pending">${row.pending}</td>
@@ -329,10 +369,10 @@ function renderRow(row: Row): string {
 }
 
 function escapeHtml(value: string): string {
-	return value
-		.replaceAll("&", "&amp;")
-		.replaceAll("<", "&lt;")
-		.replaceAll(">", "&gt;")
-		.replaceAll('"', "&quot;")
-		.replaceAll("'", "&#39;");
+  return value
+    .replaceAll("&", "&amp;")
+    .replaceAll("<", "&lt;")
+    .replaceAll(">", "&gt;")
+    .replaceAll('"', "&quot;")
+    .replaceAll("'", "&#39;");
 }

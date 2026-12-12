@@ -1,73 +1,80 @@
 export const SYSTEM_IDS = [
-	"paste",
-	"primer",
-	"uswds",
-	"govuk",
-	"nhs",
-	"antd",
-	"gitlab-pajamas",
-	"patternfly",
-	"cloudscape",
-	"vanilla",
-	"siemens-ix",
-	"backpack",
-	"garden",
-	"ouds-web",
+  "paste",
+  "primer",
+  "uswds",
+  "govuk",
+  "nhs",
+  "antd",
+  "gitlab-pajamas",
+  "patternfly",
+  "cloudscape",
+  "vanilla",
+  "siemens-ix",
+  "backpack",
+  "garden",
+  "ouds-web",
 ] as const;
 
 export type SystemId = (typeof SYSTEM_IDS)[number];
 
 export type Seed = {
-	id: SystemId;
-	source: string;
-	startUrl: string;
-	fallbackStartUrl?: string;
-	includePatterns?: string[];
-	excludePatterns?: string[];
-	indexUrlSuffixes?: string[];
-	render?: boolean;
-	includeSubdomains?: boolean;
+  excludePatterns?: Array<string>;
+  fallbackStartUrl?: string;
+  id: SystemId;
+  includePatterns?: Array<string>;
+  includeSubdomains?: boolean;
+  indexUrlSuffixes?: Array<string>;
+  render?: boolean;
+  source: string;
+  startUrl: string;
 };
 
 export type CrawlCounts = {
-	total: number;
-	finished: number;
-	skipped: number;
-	disallowed: number;
-	errored: number;
+  disallowed: number;
+  errored: number;
+  finished: number;
+  skipped: number;
+  total: number;
 };
 
 export type Citation = {
-	passage: string;
-	source: string;
-	url: string;
-	system: string;
-	score: number;
+  passage: string;
+  score: number;
+  source: string;
+  system: string;
+  url: string;
 };
 
 export type SearchParams = {
-	query: string;
-	/** Upper bound on returned pages. Omitted means every passage at or above the floor, up to MAX_K. */
-	k?: number;
-	system?: SystemId;
+  /** Upper bound on returned pages. Omitted means every passage at or above the floor, up to MAX_K. */
+  k?: number;
+  query: string;
+  system?: SystemId;
 };
 
 export type SearchResponse = {
-	results: Citation[];
+  results: Array<Citation>;
+};
+
+export type ChunkMetadata = {
+  content_hash?: string;
+  source?: string;
+  source_url?: string;
+  system?: string;
 };
 
 export type SearchChunk = {
-	text?: string;
-	score?: unknown;
-	scoring_details?: {
-		vector_score?: unknown;
-	};
-	item?: {
-		key?: string;
-		metadata?: Record<string, unknown>;
-	};
+  item?: {
+    key?: string;
+    metadata?: ChunkMetadata;
+  };
+  score?: number;
+  scoring_details?: {
+    vector_score?: number | string;
+  };
+  text?: string;
 };
 
 export function isSystemId(value: string): value is SystemId {
-	return (SYSTEM_IDS as readonly string[]).includes(value);
+  return SYSTEM_IDS.some((id) => id === value);
 }

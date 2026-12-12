@@ -174,22 +174,22 @@ A missing query returns `400` with `{ "error": "query_required" }`. No matches a
 
 Config lives in `src/config/seed.ts`. A seed is one crawl from a single `startUrl`, not a curated page list. The locked systems and their start URLs are:
 
-| system | startUrl |
-| --- | --- |
-| paste | https://paste-dsys.com/ |
-| primer | https://primer.style/ |
-| uswds | https://designsystem.digital.gov/ |
-| govuk | https://design-system.service.gov.uk/ |
-| nhs | https://service-manual.nhs.uk/ |
-| antd | https://ant.design/ |
-| gitlab-pajamas | https://design.gitlab.com/ |
-| patternfly | https://www.patternfly.org/ |
-| cloudscape | https://cloudscape.design/ |
-| vanilla | https://vanillaframework.io/docs/ |
-| siemens-ix | https://ix.siemens.io/docs/home/overview |
-| backpack | https://www.skyscanner.design/latest/welcome-to-backpack-Mtf5OEo4 |
-| garden | https://garden.zendesk.com/ |
-| ouds-web | https://web.unified-design-system.orange.com/orange/ |
+| system         | startUrl                                                          |
+| -------------- | ----------------------------------------------------------------- |
+| paste          | https://paste-dsys.com/                                           |
+| primer         | https://primer.style/                                             |
+| uswds          | https://designsystem.digital.gov/                                 |
+| govuk          | https://design-system.service.gov.uk/                             |
+| nhs            | https://service-manual.nhs.uk/                                    |
+| antd           | https://ant.design/                                               |
+| gitlab-pajamas | https://design.gitlab.com/                                        |
+| patternfly     | https://www.patternfly.org/                                       |
+| cloudscape     | https://cloudscape.design/                                        |
+| vanilla        | https://vanillaframework.io/docs/                                 |
+| siemens-ix     | https://ix.siemens.io/docs/home/overview                          |
+| backpack       | https://www.skyscanner.design/latest/welcome-to-backpack-Mtf5OEo4 |
+| garden         | https://garden.zendesk.com/                                       |
+| ouds-web       | https://web.unified-design-system.orange.com/orange/              |
 
 Spectrum and Carbon are parked as crawl misses. Their items are deleted. They are not in the seed. Every seed excludes spectrum.adobe.com and carbondesignsystem.com. The exclude list does not match `react-spectrum.adobe.com`. `includePatterns` scopes uswds to its host, backpack to `/latest/**`, siemens-ix to `/docs/**`, and ouds-web to `/orange/` including `docs/1.5`. ouds-web also excludes `docs/0.4`. No seed filters by page topic. gitlab-pajamas has a `fallbackStartUrl`. When the primary crawl start returns a 4xx or 5xx, the crawl starts at `-/tree/main/contents` on that project. The includes are the `main` blob, raw, and tree contents paths, and the start URL is one of those includes. A `llms.txt` start for siemens-ix finished 1 page and produced 0 usable records, because Browser Run did not follow the markdown links.
 
