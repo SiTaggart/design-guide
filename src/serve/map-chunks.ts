@@ -1,56 +1,59 @@
 import type { Citation, SearchChunk } from "../config/types.ts";
 
-function asString(value: unknown): string {
-	return typeof value === "string" ? value.trim() : "";
+function isFiniteNumber(value: unknown): value is number {
+  return typeof value === "number" && Number.isFinite(value);
 }
 
-function httpsUrl(value: string): string | null {
-	if (!value.startsWith("https://")) {
-		return null;
-	}
-	try {
-		const parsed = new URL(value);
-		if (parsed.protocol !== "https:") {
-			return null;
-		}
-		return parsed.toString();
-	} catch {
-		return null;
-	}
-}
+function httpsUrl(value: string | undefined): string | null {
+  if (!value?.startsWith("https://")) {
+    return null;
+  }
 
-function parseSearchScore(value: unknown): number | undefined {
-	if (typeof value !== "number" || !Number.isFinite(value)) {
-		return undefined;
-	}
-	if (value < 0 || value > 1) {
-		return undefined;
-	}
-	return value;
+  try {
+    const parsed = new URL(value);
+
+    if (parsed.protocol !== "https:") {
+      return null;
+    }
+
+    return parsed.toString();
+  } catch {
+    return null;
+  }
 }
 
 function similarityScore(chunk: SearchChunk): number | undefined {
-	return parseSearchScore(chunk.scoring_details?.vector_score);
+  const value = chunk.scoring_details?.vector_score;
+
+  if (!isFiniteNumber(value) || value < 0 || value > 1) {
+    return undefined;
+  }
+
+  return value;
 }
 
-export function mapChunks(chunks: SearchChunk[]): Citation[] {
-	const results: Citation[] = [];
-	for (const chunk of chunks) {
-		const passage = asString(chunk.text);
-		const metadata = chunk.item?.metadata ?? {};
-		const source = asString(metadata.source) || asString(chunk.item?.key);
-		const url = httpsUrl(asString(metadata.source_url));
-		const score = similarityScore(chunk);
-		if (!passage || !source || !url || score === undefined) {
-			continue;
-		}
-		results.push({
-			passage,
-			source,
-			url,
-			system: asString(metadata.system),
-			score,
-		});
-	}
-	return results;
+export function mapChunks(chunks: Array<SearchChunk>): Array<Citation> {
+  const results: Array<Citation> = [];
+
+  for (const chunk of chunks) {
+    const passage = chunk.text?.trim() ?? "";
+    const metadata = chunk.item?.metadata;
+    const source = metadata?.source?.trim() || chunk.item?.key?.trim() || "";
+    const url = httpsUrl(metadata?.source_url);
+    const score = similarityScore(chunk);
+
+    if (!passage || !source || !url || score === undefined) {
+      continue;
+    }
+
+    results.push({
+      passage,
+      score,
+      source,
+      system: metadata?.system?.trim() ?? "",
+      url,
+    });
+  }
+
+  return results;
 }

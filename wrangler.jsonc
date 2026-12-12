@@ -1,42 +1,42 @@
 {
-	"$schema": "./node_modules/wrangler/config-schema.json",
-	"name": "design-guide",
-	"main": "src/worker.ts",
-	"compatibility_date": "2026-09-07",
-	"compatibility_flags": ["nodejs_compat"],
-	"observability": {
-		"enabled": true,
-		"head_sampling_rate": 1
-	},
-	"ai_search_namespaces": [
-		{
-			"binding": "AI_SEARCH",
-			"namespace": "default",
-			"remote": true
-		}
-	],
-	"triggers": {
-		"crons": ["*/5 * * * *", "0 4 * * *", "0 6 * * SUN"]
-	},
-	"kv_namespaces": [
-		{
-			"binding": "INDEX",
-			"id": "3f237a1d02004d97be02089dbbf14c16",
-			"preview_id": "eb078c35c3894d2b96370964fa6ac34d"
-		}
-	],
-	"d1_databases": [
-		{
-			"binding": "PAGE_QUEUE",
-			"database_name": "design-guide-page-queue",
-			"database_id": "a19a988e-a45c-4de9-a4f4-490ddfd0212b",
-			"migrations_dir": "migrations"
-		}
-	],
-	"limits": {
-		"subrequests": 1000000
-	},
-	"secrets": {
-		"required": ["CLOUDFLARE_ACCOUNT_ID", "CLOUDFLARE_API_TOKEN", "STATUS_TOKEN"]
-	}
+  "$schema": "./node_modules/wrangler/config-schema.json",
+  "name": "design-guide",
+  "main": "src/worker.ts",
+  "compatibility_date": "2026-09-07",
+  "compatibility_flags": ["nodejs_compat"],
+  "observability": {
+    "enabled": true,
+    "head_sampling_rate": 1,
+  },
+  "ai_search_namespaces": [
+    {
+      "binding": "AI_SEARCH",
+      "namespace": "default",
+      "remote": true,
+    },
+  ],
+  "triggers": {
+    "crons": ["*/5 * * * *", "0 4 * * *", "0 6 * * SUN"],
+  },
+  "kv_namespaces": [
+    {
+      "binding": "INDEX",
+      "id": "3f237a1d02004d97be02089dbbf14c16",
+      "preview_id": "eb078c35c3894d2b96370964fa6ac34d",
+    },
+  ],
+  "d1_databases": [
+    {
+      "binding": "PAGE_QUEUE",
+      "database_name": "design-guide-page-queue",
+      "database_id": "a19a988e-a45c-4de9-a4f4-490ddfd0212b",
+      "migrations_dir": "migrations",
+    },
+  ],
+  "limits": {
+    "subrequests": 1000000,
+  },
+  "secrets": {
+    "required": ["CLOUDFLARE_ACCOUNT_ID", "CLOUDFLARE_API_TOKEN", "STATUS_TOKEN"],
+  },
 }

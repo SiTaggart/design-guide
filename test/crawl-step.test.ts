@@ -5,68 +5,107 @@ import { crawlStatusCounts, fetchCrawlPage, startSeedCrawl } from "../src/crawl/
 const auth = { accountId: "acct", apiToken: "token" };
 
 afterEach(() => {
-	vi.unstubAllGlobals();
+  vi.unstubAllGlobals();
 });
 
+function isRequestString(value: string | URL | Request): value is string {
+  return typeof value === "string";
+}
+
+function fetchTarget(input: string | URL | Request): string {
+  if (isRequestString(input)) {
+    return input;
+  }
+
+  if ("href" in input) {
+    return input.href;
+  }
+
+  return input.url;
+}
+
 describe("crawl step bounds", () => {
-	it("reports skipped, disallowed, and errored from the job totals", () => {
-		const calls: string[] = [];
-		vi.stubGlobal(
-			"fetch",
-			vi.fn(async (input: string | URL | Request) => {
-				const url = typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
-				calls.push(url);
-				return Response.json({
-					success: true,
-					result: {
-						records: [{ url: "https://primer.style/skipped", status: "skipped", markdown: "x".repeat(2_000_000) }],
-						cursor: "more",
-					},
-				});
-			}),
-		);
-		const counts = crawlStatusCounts({
-			total: 40,
-			finished: 10,
-			skipped: 20,
-			disallowed: 3,
-			errored: 7,
-		});
-		expect(calls).toEqual([]);
-		expect(counts).toEqual({ total: 40, finished: 10, skipped: 20, disallowed: 3, errored: 7 });
-	});
+  it("reports skipped, disallowed, and errored from the job totals", () => {
+    const calls: Array<string> = [];
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (input: string | URL | Request) => {
+        const url = fetchTarget(input);
+        calls.push(url);
 
-	it("asks for one completed record per page fetch", async () => {
-		const calls: string[] = [];
-		vi.stubGlobal(
-			"fetch",
-			vi.fn(async (input: string | URL | Request) => {
-				const url = typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
-				calls.push(url);
-				return Response.json({
-					success: true,
-					result: {
-						records: [{ url: "https://primer.style/getting-started", status: "completed", markdown: "# Primer" }],
-						cursor: null,
-					},
-				});
-			}),
-		);
-		const page = await fetchCrawlPage(auth, "job-1", "completed");
-		expect(page).toEqual({
-			records: [{ url: "https://primer.style/getting-started", status: "completed", markdown: "# Primer" }],
-			cursor: null,
-		});
-		const query = new URL(calls[0] ?? "");
-		expect(query.searchParams.get("status")).toBe("completed");
-		expect(query.searchParams.get("limit")).toBe("1");
-	});
+        return Response.json({
+          result: {
+            cursor: "more",
+            records: [
+              {
+                markdown: "x".repeat(2_000_000),
+                status: "skipped",
+                url: "https://primer.style/skipped",
+              },
+            ],
+          },
+          success: true,
+        });
+      }),
+    );
 
-	it("throws the Browser Run HTTP status when a crawl start is rejected", async () => {
-		vi.stubGlobal(
-			"fetch",
-			vi.fn(async () => new Response(JSON.stringify({ errors: [{ message: "rejected" }] }), { status: 401 })),
-		);
-		await expect(startSeedCrawl(auth, seedById("paste"))).rejects.toMatchObject({ httpStatus: 401 });
-	});
+    const counts = crawlStatusCounts({
+      disallowed: 3,
+      errored: 7,
+      finished: 10,
+      skipped: 20,
+      total: 40,
+    });
+
+    expect(calls).toEqual([]);
+    expect(counts).toEqual({ disallowed: 3, errored: 7, finished: 10, skipped: 20, total: 40 });
+  });
+
+  it("asks for one completed record per page fetch", async () => {
+    const calls: Array<string> = [];
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (input: string | URL | Request) => {
+        const url = fetchTarget(input);
+        calls.push(url);
+
+        return Response.json({
+          result: {
+            cursor: null,
+            records: [
+              {
+                markdown: "# Primer",
+                status: "completed",
+                url: "https://primer.style/getting-started",
+              },
+            ],
+          },
+          success: true,
+        });
+      }),
+    );
+    const page = await fetchCrawlPage(auth, "job-1", "completed");
+    expect(page).toEqual({
+      cursor: null,
+      records: [
+        { markdown: "# Primer", status: "completed", url: "https://primer.style/getting-started" },
+      ],
+    });
+    const query = new URL(calls[0] ?? "");
+    expect(query.searchParams.get("status")).toBe("completed");
+    expect(query.searchParams.get("limit")).toBe("1");
+  });
+
+  it("throws the Browser Run HTTP status when a crawl start is rejected", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(
+        async () =>
+          new Response(JSON.stringify({ errors: [{ message: "rejected" }] }), { status: 401 }),
+      ),
+    );
+    await expect(startSeedCrawl(auth, seedById("paste"))).rejects.toMatchObject({
+      httpStatus: 401,
+    });
+  });
 });
