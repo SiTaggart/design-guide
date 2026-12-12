@@ -20,22 +20,6 @@ import {
   type ItemsAuth,
 } from "./items-rest.ts";
 
-export type ReindexPorts = {
-  crawlSeed: typeof crawlSeed;
-  deleteItem: typeof deleteItem;
-  ensureInstance: typeof ensureInstance;
-  listItems: typeof listItems;
-  uploadItem: typeof uploadItem;
-};
-
-const defaultPorts: ReindexPorts = {
-  crawlSeed,
-  deleteItem,
-  ensureInstance,
-  listItems,
-  uploadItem,
-};
-
 export type ReindexAuth = CrawlAuth & { instanceId?: string };
 
 export type SystemReindexResult = {
@@ -120,13 +104,12 @@ async function deleteItems(
   auth: ItemsAuth,
   shouldDelete: (key: string) => boolean,
   options?: ItemRequestOptions,
-  ports: ReindexPorts = defaultPorts,
 ): Promise<number> {
   let deleted = 0;
 
-  for (const item of await ports.listItems(auth, options)) {
+  for (const item of await listItems(auth, options)) {
     if (shouldDelete(item.key)) {
-      await ports.deleteItem(auth, item.id, options);
+      await deleteItem(auth, item.id, options);
       deleted += 1;
     }
   }
@@ -140,12 +123,11 @@ async function deleteMatching(
   auth: ItemsAuth,
   shouldDelete: (key: string) => boolean,
   options?: ItemRequestOptions,
-  ports: ReindexPorts = defaultPorts,
 ): Promise<void> {
   let lastError: unknown;
 
   for (let pass = 0; pass < CLEANUP_PASSES; pass += 1) {
-    const pending = (await ports.listItems(auth, options)).filter((item) => shouldDelete(item.key));
+    const pending = (await listItems(auth, options)).filter((item) => shouldDelete(item.key));
 
     if (pending.length === 0) {
       return;
@@ -155,14 +137,14 @@ async function deleteMatching(
 
     for (const item of pending) {
       try {
-        await ports.deleteItem(auth, item.id, options);
+        await deleteItem(auth, item.id, options);
       } catch (error) {
         lastError = error;
       }
     }
   }
 
-  const left = (await ports.listItems(auth, options)).some((item) => shouldDelete(item.key));
+  const left = (await listItems(auth, options)).some((item) => shouldDelete(item.key));
 
   if (!left) {
     return;
@@ -177,11 +159,8 @@ export function isDroppedSystemKey(key: string): boolean {
   return prefix !== "" && !isSystemId(prefix);
 }
 
-export async function deleteDroppedSystemItems(
-  auth: ItemsAuth,
-  ports: ReindexPorts = defaultPorts,
-): Promise<number> {
-  return deleteItems(auth, isDroppedSystemKey, undefined, ports);
+export async function deleteDroppedSystemItems(auth: ItemsAuth): Promise<number> {
+  return deleteItems(auth, isDroppedSystemKey);
 }
 
 export function reindexFailure(seed: Seed, error: string): SystemReindexResult {
@@ -310,12 +289,11 @@ async function uploadFittedRecords(
   generation: string,
   records: ReadonlyArray<CrawlRecord>,
   options?: ItemRequestOptions,
-  ports: ReindexPorts = defaultPorts,
 ): Promise<void> {
   const itemsAuth = itemsAuthFrom(auth);
 
   for (const record of records) {
-    await ports.uploadItem(
+    await uploadItem(
       itemsAuth,
       itemKey(seed.id, generation, record.url),
       record.markdown ?? "",
@@ -334,10 +312,9 @@ async function releaseFailedGeneration(
   system: SystemId,
   generation: string,
   options?: ItemRequestOptions,
-  ports: ReindexPorts = defaultPorts,
 ): Promise<{ indexed: number; keptPrevious: boolean }> {
   const itemsAuth = itemsAuthFrom(auth);
-  const items = await ports.listItems(itemsAuth, options);
+  const items = await listItems(itemsAuth, options);
   const prefix = `${system}/${generation}/`;
 
   const prior = items.some(
@@ -345,7 +322,7 @@ async function releaseFailedGeneration(
   );
 
   if (prior) {
-    await deleteMatching(itemsAuth, (key) => key.startsWith(prefix), options, ports);
+    await deleteMatching(itemsAuth, (key) => key.startsWith(prefix), options);
   }
 
   return { indexed: 0, keptPrevious: prior };
@@ -356,13 +333,11 @@ async function deletePreviousGeneration(
   system: SystemId,
   generation: string,
   options?: ItemRequestOptions,
-  ports: ReindexPorts = defaultPorts,
 ): Promise<number> {
   return deleteItems(
     itemsAuthFrom(auth),
     (key) => key.startsWith(`${system}/`) && !isSystemGenerationKey(key, system, generation),
     options,
-    ports,
   );
 }
 
@@ -371,7 +346,6 @@ export async function swapFromOutcome(
   seed: Seed,
   outcome: CrawlOutcome,
   options?: { generation?: string },
-  ports: ReindexPorts = defaultPorts,
 ): Promise<SystemReindexResult> {
   const usable = admittedRecords(outcome.records, seed);
 
@@ -388,9 +362,9 @@ export async function swapFromOutcome(
   }
 
   try {
-    await uploadFittedRecords(auth, seed, generation, usable, undefined, ports);
+    await uploadFittedRecords(auth, seed, generation, usable);
   } catch (error) {
-    const released = await releaseFailedGeneration(auth, seed.id, generation, undefined, ports);
+    const released = await releaseFailedGeneration(auth, seed.id, generation);
 
     return {
       ...keepResult(seed, outcome.startUrl, outcome.counts, usable.length, {
@@ -404,7 +378,7 @@ export async function swapFromOutcome(
     };
   }
 
-  const deleted = await deletePreviousGeneration(auth, seed.id, generation, undefined, ports);
+  const deleted = await deletePreviousGeneration(auth, seed.id, generation);
 
   return {
     crawl: outcome.counts,
@@ -418,26 +392,21 @@ export async function swapFromOutcome(
   };
 }
 
-export async function reindexSystem(
-  auth: ReindexAuth,
-  seed: Seed,
-  ports: ReindexPorts = defaultPorts,
-): Promise<SystemReindexResult> {
+export async function reindexSystem(auth: ReindexAuth, seed: Seed): Promise<SystemReindexResult> {
   let outcome: CrawlOutcome;
 
   try {
-    outcome = await ports.crawlSeed(auth, seed);
+    outcome = await crawlSeed(auth, seed);
   } catch (error) {
     return reindexFailure(seed, errorMessage(error));
   }
 
-  return swapFromOutcome(auth, seed, outcome, undefined, ports);
+  return swapFromOutcome(auth, seed, outcome);
 }
 
 export async function reindex(
   auth: ReindexAuth,
   only?: SystemId,
-  ports: ReindexPorts = defaultPorts,
 ): Promise<Array<SystemReindexResult>> {
   const itemsAuth: ItemsAuth = {
     accountId: auth.accountId,
@@ -445,13 +414,13 @@ export async function reindex(
     instanceId: auth.instanceId ?? INSTANCE_ID,
   };
 
-  await ports.ensureInstance(itemsAuth);
-  await deleteDroppedSystemItems(itemsAuth, ports);
+  await ensureInstance(itemsAuth);
+  await deleteDroppedSystemItems(itemsAuth);
   const seeds = only ? [seedById(only)] : [...SEEDS];
   const results: Array<SystemReindexResult> = [];
 
   for (const seed of seeds) {
-    results.push(await reindexSystem(auth, seed, ports));
+    results.push(await reindexSystem(auth, seed));
   }
 
   return results;

@@ -18,11 +18,11 @@ export type QueueMotion = "stuck" | "filling" | "idle";
 
 const PHASES: ReadonlyArray<SystemPhase> = [
   "empty",
-  "incomplete",
-  "live",
   "mid-fill",
   "parked",
   "stuck",
+  "incomplete",
+  "live",
 ];
 
 const PHASE_LABEL: Record<SystemPhase, string> = {

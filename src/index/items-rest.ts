@@ -36,6 +36,7 @@ type ItemBody = {
   detail: string;
   errors: Array<ItemError>;
   items: Array<ItemRecord>;
+  pageCount: number;
   record: ItemRecord | null;
   totalCount: number | undefined;
 };
@@ -92,24 +93,23 @@ function isItemMetadata(value: unknown): value is ItemMetadata {
   return true;
 }
 
-function isItemRecord(value: unknown): value is ItemRecord {
-  if (!isPlainObject(value) || !("id" in value) || !("key" in value)) {
-    return false;
+function itemFromFields(
+  id: string,
+  key: string,
+  status: string | undefined,
+  metadata: ItemMetadata | undefined,
+): ItemRecord {
+  const record: ItemRecord = { id, key };
+
+  if (metadata !== undefined) {
+    record.metadata = metadata;
   }
 
-  if (!isString(value.id) || !isString(value.key) || value.id === "" || value.key === "") {
-    return false;
+  if (status !== undefined) {
+    record.status = status;
   }
 
-  if ("metadata" in value && value.metadata !== undefined && !isItemMetadata(value.metadata)) {
-    return false;
-  }
-
-  if ("status" in value && value.status !== undefined && !isString(value.status)) {
-    return false;
-  }
-
-  return true;
+  return record;
 }
 
 function isError(value: unknown): value is Error {
@@ -121,11 +121,12 @@ async function readBody(response: Response): Promise<ItemBody> {
   const detail = JSON.stringify(isPlainObject(body) && "errors" in body ? body.errors : body);
   const errors: Array<ItemError> = [];
   const items: Array<ItemRecord> = [];
+  let pageCount = 0;
   let record: ItemRecord | null = null;
   let totalCount: number | undefined;
 
   if (!isPlainObject(body)) {
-    return { detail, errors, items, record, totalCount };
+    return { detail, errors, items, pageCount, record, totalCount };
   }
 
   if ("errors" in body && Array.isArray(body.errors)) {
@@ -147,13 +148,42 @@ async function readBody(response: Response): Promise<ItemBody> {
   }
 
   if ("result" in body && Array.isArray(body.result)) {
+    pageCount = body.result.length;
+
     for (const item of body.result) {
-      if (isItemRecord(item)) {
-        items.push(item);
+      if (!isPlainObject(item) || !("id" in item) || !("key" in item)) {
+        continue;
       }
+
+      if (!isString(item.id) || !isString(item.key) || item.id === "" || item.key === "") {
+        continue;
+      }
+
+      const status = "status" in item && isString(item.status) ? item.status : undefined;
+
+      const metadata =
+        "metadata" in item && isItemMetadata(item.metadata) ? item.metadata : undefined;
+
+      items.push(itemFromFields(item.id, item.key, status, metadata));
     }
-  } else if ("result" in body && isItemRecord(body.result)) {
-    record = body.result;
+  } else if ("result" in body && isPlainObject(body.result)) {
+    const item = body.result;
+
+    if (
+      "id" in item &&
+      "key" in item &&
+      isString(item.id) &&
+      isString(item.key) &&
+      item.id !== "" &&
+      item.key !== ""
+    ) {
+      const status = "status" in item && isString(item.status) ? item.status : undefined;
+
+      const metadata =
+        "metadata" in item && isItemMetadata(item.metadata) ? item.metadata : undefined;
+
+      record = itemFromFields(item.id, item.key, status, metadata);
+    }
   }
 
   if (
@@ -165,7 +195,7 @@ async function readBody(response: Response): Promise<ItemBody> {
     totalCount = body.result_info.total_count;
   }
 
-  return { detail, errors, items, record, totalCount };
+  return { detail, errors, items, pageCount, record, totalCount };
 }
 
 const RETRY_DELAYS_MS = [2000, 4000, 8000, 16_000];
@@ -214,7 +244,15 @@ async function withItemRetries(
   options?: ItemRequestOptions,
 ): Promise<{ body: ItemBody; response: Response }> {
   let response: Response | undefined;
-  let body: ItemBody = { detail: "", errors: [], items: [], record: null, totalCount: undefined };
+
+  let body: ItemBody = {
+    detail: "",
+    errors: [],
+    items: [],
+    pageCount: 0,
+    record: null,
+    totalCount: undefined,
+  };
 
   for (let attempt = 0; attempt <= RETRY_DELAYS_MS.length; attempt += 1) {
     response = await request();
@@ -425,7 +463,7 @@ export async function listItems(
 
     items.push(...body.items);
 
-    if (body.items.length === 0 || items.length >= (body.totalCount ?? items.length)) {
+    if (body.pageCount === 0 || items.length >= (body.totalCount ?? items.length)) {
       break;
     }
 

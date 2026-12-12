@@ -25,25 +25,31 @@ export function seedHashKey(id: SystemId): string {
   return `seedHash/${id}`;
 }
 
+type HashValue = string | number | boolean | null | Array<string>;
+
 export function systemSeedHash(seed: Seed, bounds: CrawlBounds = crawlBounds()): string {
-  return createHash("sha256")
-    .update(
-      JSON.stringify({
-        browserCrawlDepth: bounds.browserCrawlDepth,
-        browserCrawlLimit: bounds.browserCrawlLimit,
-        excludePatterns: seed.excludePatterns ?? null,
-        fallbackStartUrl: seed.fallbackStartUrl ?? null,
-        id: seed.id,
-        includePatterns: seed.includePatterns ?? null,
-        includeSubdomains: seed.includeSubdomains ?? false,
-        indexUrlSuffixes: seed.indexUrlSuffixes ?? null,
-        render: seed.render ?? true,
-        runawayPages: bounds.runawayPages,
-        source: seed.source,
-        startUrl: seed.startUrl,
-      }),
-    )
-    .digest("hex");
+  const fields: Array<readonly [string, HashValue]> = [
+    ["id", seed.id],
+    ["source", seed.source],
+    ["startUrl", seed.startUrl],
+    ["fallbackStartUrl", seed.fallbackStartUrl ?? null],
+    ["includePatterns", seed.includePatterns ?? null],
+    ["excludePatterns", seed.excludePatterns ?? null],
+    ["indexUrlSuffixes", seed.indexUrlSuffixes ?? null],
+    ["render", seed.render ?? true],
+    ["includeSubdomains", seed.includeSubdomains ?? false],
+    ["browserCrawlLimit", bounds.browserCrawlLimit],
+    ["browserCrawlDepth", bounds.browserCrawlDepth],
+    ["runawayPages", bounds.runawayPages],
+  ];
+
+  const payload: Record<string, HashValue> = {};
+
+  for (const [key, value] of fields) {
+    payload[key] = value;
+  }
+
+  return createHash("sha256").update(JSON.stringify(payload)).digest("hex");
 }
 
 export function catalogHash(seeds: ReadonlyArray<Seed> = SEEDS): string {

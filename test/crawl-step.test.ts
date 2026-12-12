@@ -1,6 +1,11 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { seedById } from "../src/config/seed.ts";
-import { crawlStatusCounts, fetchCrawlPage, startSeedCrawl } from "../src/crawl/browser-run.ts";
+import {
+  crawlStatusCounts,
+  fetchCrawlPage,
+  fetchPageMarkdown,
+  startSeedCrawl,
+} from "../src/crawl/browser-run.ts";
 
 const auth = { accountId: "acct", apiToken: "token" };
 
@@ -107,5 +112,39 @@ describe("crawl step bounds", () => {
     await expect(startSeedCrawl(auth, seedById("paste"))).rejects.toMatchObject({
       httpStatus: 401,
     });
+  });
+
+  it("returns an empty markdown document", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () => Response.json({ result: "", success: true })),
+    );
+
+    await expect(fetchPageMarkdown(auth, "https://example.test/page")).resolves.toBe("");
+  });
+
+  it("keeps a record when markdown is not a string", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () =>
+        Response.json({
+          result: {
+            records: [
+              { markdown: null, status: "completed", url: "https://example.test/a" },
+              { markdown: "", status: "completed", url: "https://example.test/b" },
+            ],
+          },
+          success: true,
+        }),
+      ),
+    );
+
+    const page = await fetchCrawlPage(auth, "job-1", "completed");
+
+    expect(page.records.map((record) => record.url)).toEqual([
+      "https://example.test/a",
+      "https://example.test/b",
+    ]);
+    expect(page.records[1]?.markdown).toBe("");
   });
 });

@@ -251,6 +251,10 @@ describe("canonical inserts", () => {
     }
 
     const deleted: Array<string> = [];
+    const itemsRest = await import("../src/index/items-rest.ts");
+    vi.spyOn(itemsRest, "deleteItem").mockImplementation(async (_auth, itemId) => {
+      deleted.push(itemId);
+    });
     const kv = memoryKV();
 
     const { env } = envWithIndex([], true, {
@@ -261,9 +265,6 @@ describe("canonical inserts", () => {
     });
 
     await conveyorTick(env, new Date(NOW), {
-      deleteItem: async (itemId) => {
-        deleted.push(itemId);
-      },
       listItems: async () => [
         {
           id: "item-lookbook",

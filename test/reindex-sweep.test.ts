@@ -1,31 +1,22 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
-import type { Seed } from "../src/config/types.ts";
 import type { CrawlAuth } from "../src/crawl/browser-run.ts";
-import { reindex, type ReindexPorts } from "../src/index/reindex.ts";
+import type { Seed } from "../src/config/types.ts";
+import { reindex } from "../src/index/reindex.ts";
 
-const listItems = vi.fn<ReindexPorts["listItems"]>();
+const itemsRest = await import("../src/index/items-rest.ts");
 
-const deleteItem = vi.fn<ReindexPorts["deleteItem"]>();
+const browserRun = await import("../src/crawl/browser-run.ts");
 
-const ensureInstance = vi.fn<ReindexPorts["ensureInstance"]>();
+const listItems = vi.spyOn(itemsRest, "listItems");
 
-const uploadItem = vi.fn<ReindexPorts["uploadItem"]>();
+const deleteItem = vi.spyOn(itemsRest, "deleteItem");
 
-const crawlSeed = vi.fn(async (_auth: CrawlAuth, seed: Seed) => ({
-  counts: { disallowed: 0, errored: 0, finished: 0, skipped: 0, total: 0 },
-  records: [],
-  startUrl: seed.startUrl,
-  status: "failed",
-}));
+const ensureInstance = vi.spyOn(itemsRest, "ensureInstance");
 
-const ports: ReindexPorts = {
-  crawlSeed,
-  deleteItem,
-  ensureInstance,
-  listItems,
-  uploadItem,
-};
+const uploadItem = vi.spyOn(itemsRest, "uploadItem");
+
+const crawlSeed = vi.spyOn(browserRun, "crawlSeed");
 
 const PARKED = [
   { id: "rs-1", key: "react-spectrum/20260908t061435z/8506864cbf332c6e.md" },
@@ -51,7 +42,7 @@ beforeEach(() => {
 
 describe("reindex dropped-system sweep", () => {
   it("deletes AI Search keys whose prefix is not in SYSTEM_IDS", async () => {
-    await reindex({ accountId: "acct", apiToken: "token" }, undefined, ports);
+    await reindex({ accountId: "acct", apiToken: "token" });
     expect(deleteItem.mock.calls.map((call) => call[1])).toEqual(["rs-1", "c-1"]);
     expect(uploadItem).not.toHaveBeenCalled();
   });

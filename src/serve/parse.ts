@@ -12,7 +12,7 @@ export type ParseTooLong = { kind: "query_too_long" };
 export type ParseResult = ParseOk | ParseEmpty | ParseMissing | ParseTooLong;
 
 type SearchFieldInput = {
-  k?: string | number;
+  k?: string | number | boolean;
   query?: string;
   system?: string;
 };
@@ -25,7 +25,11 @@ function isFiniteNumber(value: unknown): value is number {
   return typeof value === "number" && Number.isFinite(value);
 }
 
-function isNumber(value: string | number): value is number {
+function isBoolean(value: unknown): value is boolean {
+  return typeof value === "boolean";
+}
+
+function isNumber(value: string | number | boolean): value is number {
   return typeof value === "number" && Number.isFinite(value);
 }
 
@@ -50,7 +54,7 @@ function codePointLength(value: string): number {
   return count;
 }
 
-function clampK(value: string | number | undefined): number | undefined {
+function clampK(value: string | number | boolean | undefined): number | undefined {
   if (value === undefined || value === "") {
     return undefined;
   }
@@ -140,23 +144,38 @@ export async function parseSearchRequest(
 
   try {
     const body: unknown = await request.json();
-    const fields: SearchFieldInput = { ...fromQuery };
 
-    if (isPlainObject(body)) {
-      if ("k" in body && (isString(body.k) || isFiniteNumber(body.k))) {
-        fields.k = body.k;
-      }
+    if (body === null) {
+      return { kind: "query_required" };
+    }
 
-      if ("query" in body && isString(body.query)) {
-        fields.query = body.query;
-      }
+    if (!isPlainObject(body)) {
+      return parseSearchFields(fromQuery, live);
+    }
 
-      if ("system" in body && isString(body.system)) {
-        fields.system = body.system;
+    let query = fromQuery.query;
+
+    if ("query" in body && body.query !== null && body.query !== undefined) {
+      query = isString(body.query) ? body.query : "";
+    }
+
+    let system = fromQuery.system;
+
+    if ("system" in body && body.system !== null && body.system !== undefined) {
+      system = isString(body.system) ? body.system : "\0";
+    }
+
+    let k: SearchFieldInput["k"] = fromQuery.k;
+
+    if ("k" in body && body.k !== null && body.k !== undefined) {
+      if (isFiniteNumber(body.k) || isString(body.k) || isBoolean(body.k)) {
+        k = body.k;
+      } else {
+        k = Number.NaN;
       }
     }
 
-    return parseSearchFields(fields, live);
+    return parseSearchFields({ k, query, system }, live);
   } catch {
     return { kind: "query_required" };
   }

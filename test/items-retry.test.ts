@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { ItemApiError, deleteItem, uploadItem } from "../src/index/items-rest.ts";
+import { ItemApiError, deleteItem, listItems, uploadItem } from "../src/index/items-rest.ts";
 
 const auth = { accountId: "acct", apiToken: "token", instanceId: "design-guide" };
 
@@ -116,6 +116,51 @@ describe("AI Search upload and delete retries", () => {
         system: "primer",
       }),
     ).rejects.toThrow(/id was not found/);
+  });
+
+  it("keeps an item when its metadata is not strings", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(
+        async () =>
+          new Response(
+            JSON.stringify({
+              result: [{ id: "item-1", key: "paste/gen/a.md", metadata: { source: 123 } }],
+              result_info: { total_count: 1 },
+            }),
+            { headers: { "content-type": "application/json" }, status: 200 },
+          ),
+      ),
+    );
+
+    await expect(listItems(auth, { sleep: async () => {} })).resolves.toEqual([
+      { id: "item-1", key: "paste/gen/a.md" },
+    ]);
+  });
+
+  it("reads the next page when the first page has no usable id", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (url: string) => {
+        const page = new URL(url).searchParams.get("page");
+
+        const result =
+          page === "1"
+            ? [{ metadata: { source: 123 } }]
+            : page === "2"
+              ? [{ id: "item-2", key: "paste/gen/b.md" }]
+              : [];
+
+        return new Response(JSON.stringify({ result, result_info: { total_count: 2 } }), {
+          headers: { "content-type": "application/json" },
+          status: 200,
+        });
+      }),
+    );
+
+    await expect(listItems(auth, { sleep: async () => {} })).resolves.toEqual([
+      { id: "item-2", key: "paste/gen/b.md" },
+    ]);
   });
 
   it("throws the 7009 payload after the backoff attempts are used", async () => {

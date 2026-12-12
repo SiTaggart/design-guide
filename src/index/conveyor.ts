@@ -7,7 +7,7 @@ import { isCrawlCapError } from "./crawl-cap.ts";
 import { contentHash } from "./content-hash.ts";
 import { D1PageQueue, DRAIN_LIMIT, FILL_TICK_DEADLINE_MS, MAX_ATTEMPTS } from "./page-queue.ts";
 import {
-  deleteItem as deleteItemRequest,
+  deleteItem,
   listItems,
   uploadItem,
   type ItemRecord,
@@ -42,7 +42,6 @@ export type ConveyorReport = {
 
 export type ConveyorDeps = {
   deadlineMs?: number;
-  deleteItem?: (itemId: string) => Promise<void>;
   deletePage?: (systemId: SystemId, url: string) => Promise<void>;
   fetchPage?: (url: string) => Promise<FetchedPage>;
   fetchText?: (url: string) => Promise<FetchedPage>;
@@ -639,18 +638,13 @@ async function runConveyor(input: {
     knownUrls.add(key);
   }
 
-  const itemsAuth: ItemsAuth = { ...auth, instanceId: INSTANCE_ID };
-
-  const removeItem = deps.deleteItem ?? ((itemId: string) => deleteItemRequest(itemsAuth, itemId));
-
   // SAFETY: the empty list is a SystemId array.
   const consumed = items
     ? await consumeQueue({
         clock,
         deadline,
         deletePage:
-          deps.deletePage ??
-          ((systemId, url) => deleteStoredPage(items, systemId, url, removeItem)),
+          deps.deletePage ?? ((systemId, url) => deleteStoredPage(auth, items, systemId, url)),
         fetchPage,
         fetchText,
         knownHashes,
@@ -660,7 +654,7 @@ async function runConveyor(input: {
         pages: db,
         queue,
         retain: async (systemId, url, hash) => {
-          await deleteOtherCopies(items, systemId, url, hash, removeItem);
+          await deleteOtherCopies(auth, items, systemId, url, hash);
         },
         upload: async (row, markdown, hash) => {
           if (deps.upload) {
@@ -819,12 +813,14 @@ async function uploadIndexedPage(
 }
 
 async function deleteOtherCopies(
+  auth: CrawlAuth,
   items: ReadonlyArray<ItemRecord>,
   systemId: SystemId,
   url: string,
   keepHash: string,
-  removeItem: (itemId: string) => Promise<void>,
 ): Promise<void> {
+  const itemsAuth: ItemsAuth = { ...auth, instanceId: INSTANCE_ID };
+
   for (const item of items) {
     if (item.metadata?.system !== systemId) {
       continue;
@@ -842,17 +838,19 @@ async function deleteOtherCopies(
       continue;
     }
 
-    await removeItem(item.id);
+    await deleteItem(itemsAuth, item.id);
   }
 }
 
 async function deleteStoredPage(
+  auth: CrawlAuth,
   items: ReadonlyArray<ItemRecord>,
   systemId: SystemId,
   url: string,
-  removeItem: (itemId: string) => Promise<void>,
   keepKey?: string,
 ): Promise<void> {
+  const itemsAuth: ItemsAuth = { ...auth, instanceId: INSTANCE_ID };
+
   for (const item of items) {
     if (item.key === keepKey || item.metadata?.system !== systemId) {
       continue;
@@ -864,7 +862,7 @@ async function deleteStoredPage(
       continue;
     }
 
-    await removeItem(item.id);
+    await deleteItem(itemsAuth, item.id);
   }
 }
 

@@ -1,11 +1,31 @@
-import type { Citation, SearchChunk } from "../config/types.ts";
+import type { Citation } from "../config/types.ts";
+
+type ChunkInput = {
+  item?: {
+    key?: unknown;
+    metadata?: {
+      source?: unknown;
+      source_url?: unknown;
+      system?: unknown;
+    };
+  };
+  score?: unknown;
+  scoring_details?: {
+    vector_score?: unknown;
+  };
+  text?: unknown;
+};
+
+function isString(value: unknown): value is string {
+  return typeof value === "string";
+}
 
 function isFiniteNumber(value: unknown): value is number {
   return typeof value === "number" && Number.isFinite(value);
 }
 
-function httpsUrl(value: string | undefined): string | null {
-  if (!value?.startsWith("https://")) {
+function httpsUrl(value: string): string | null {
+  if (!value.startsWith("https://")) {
     return null;
   }
 
@@ -22,25 +42,19 @@ function httpsUrl(value: string | undefined): string | null {
   }
 }
 
-function similarityScore(chunk: SearchChunk): number | undefined {
-  const value = chunk.scoring_details?.vector_score;
-
-  if (!isFiniteNumber(value) || value < 0 || value > 1) {
-    return undefined;
-  }
-
-  return value;
-}
-
-export function mapChunks(chunks: Array<SearchChunk>): Array<Citation> {
+export function mapChunks(chunks: ReadonlyArray<ChunkInput>): Array<Citation> {
   const results: Array<Citation> = [];
 
   for (const chunk of chunks) {
-    const passage = chunk.text?.trim() ?? "";
+    const passage = isString(chunk.text) ? chunk.text.trim() : "";
     const metadata = chunk.item?.metadata;
-    const source = metadata?.source?.trim() || chunk.item?.key?.trim() || "";
-    const url = httpsUrl(metadata?.source_url);
-    const score = similarityScore(chunk);
+    const sourceName = isString(metadata?.source) ? metadata.source.trim() : "";
+    const key = isString(chunk.item?.key) ? chunk.item.key.trim() : "";
+    const source = sourceName || key;
+    const rawUrl = isString(metadata?.source_url) ? metadata.source_url.trim() : "";
+    const url = rawUrl === "" ? null : httpsUrl(rawUrl);
+    const rawScore = chunk.scoring_details?.vector_score;
+    const score = isFiniteNumber(rawScore) && rawScore >= 0 && rawScore <= 1 ? rawScore : undefined;
 
     if (!passage || !source || !url || score === undefined) {
       continue;
@@ -50,7 +64,7 @@ export function mapChunks(chunks: Array<SearchChunk>): Array<Citation> {
       passage,
       score,
       source,
-      system: metadata?.system?.trim() ?? "",
+      system: isString(metadata?.system) ? metadata.system.trim() : "",
       url,
     });
   }

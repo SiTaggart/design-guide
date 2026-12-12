@@ -103,6 +103,39 @@ describe("mapChunks", () => {
     expect(mapped.map((hit) => hit.score)).toEqual([0.6, 0.59]);
   });
 
+  it("drops one malformed hit and keeps a valid hit", () => {
+    const mapped = mapChunks([
+      {
+        item: {
+          metadata: { source: 123, source_url: 456, system: true },
+        },
+        scoring_details: { vector_score: 0.8 },
+        text: 99,
+      },
+      {
+        item: {
+          metadata: {
+            source: "Paste",
+            source_url: "https://paste-dsys.com/",
+            system: "paste",
+          },
+        },
+        scoring_details: { vector_score: 0.7 },
+        text: "good hit",
+      },
+    ]);
+
+    expect(mapped).toEqual([
+      {
+        passage: "good hit",
+        score: 0.7,
+        source: "Paste",
+        system: "paste",
+        url: "https://paste-dsys.com/",
+      },
+    ]);
+  });
+
   it("drops missing, string, out-of-range, and NaN scores without inventing a value", () => {
     const metadata = {
       source: "Primer",

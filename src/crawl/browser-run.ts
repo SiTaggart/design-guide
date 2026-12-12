@@ -80,7 +80,7 @@ type CrawlApi = {
   detail: string;
   job: CrawlJobResult | null;
   jobId: string | null;
-  markdown: string | null;
+  markdown: string | null | undefined;
   ok: boolean;
   status: number;
 };
@@ -97,16 +97,10 @@ function isFiniteNumber(value: unknown): value is number {
   return typeof value === "number" && Number.isFinite(value);
 }
 
-function isCrawlRecord(value: unknown): value is CrawlRecord {
-  if (!isPlainObject(value) || !("status" in value) || !("url" in value)) {
-    return false;
-  }
-
-  if (!isString(value.status) || !isString(value.url)) {
-    return false;
-  }
-
-  return !("markdown" in value) || value.markdown === undefined || isString(value.markdown);
+function isCrawlRecord(
+  value: unknown,
+): value is { markdown?: unknown; status?: unknown; url: string } {
+  return isPlainObject(value) && "url" in value && isString(value.url);
 }
 
 async function cfJson(auth: CrawlAuth, url: string, init?: RequestInit): Promise<CrawlApi> {
@@ -135,9 +129,20 @@ async function cfJson(auth: CrawlAuth, url: string, init?: RequestInit): Promise
 
       if ("records" in result && Array.isArray(result.records)) {
         for (const record of result.records) {
-          if (isCrawlRecord(record)) {
-            records.push(record);
+          if (!isCrawlRecord(record)) {
+            continue;
           }
+
+          const kept: CrawlRecord = {
+            status: isString(record.status) ? record.status : "",
+            url: record.url,
+          };
+
+          if (isString(record.markdown)) {
+            kept.markdown = record.markdown;
+          }
+
+          records.push(kept);
         }
       }
 
@@ -271,7 +276,7 @@ export async function fetchPageMarkdown(auth: CrawlAuth, pageUrl: string): Promi
     throw new Error(`markdown fetch failed ${api.status}: ${api.detail}`);
   }
 
-  if (!api.markdown) {
+  if (api.markdown === null || api.markdown === undefined) {
     throw new Error(`markdown fetch for ${pageUrl} returned no document`);
   }
 
